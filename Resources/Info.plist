@@ -40,6 +40,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>shortcuts</string>
+		<string>greymirror</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

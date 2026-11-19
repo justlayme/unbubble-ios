@@ -1,4 +1,7 @@
 name: Unbubble
+configs:
+  Debug: debug
+  Release: release
 options:
   bundleIdPrefix: me.justlay
   deploymentTarget:
@@ -15,6 +18,10 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
   configs:
     Debug:
+      # Unit tests import the app with @testable.
+      ENABLE_TESTABILITY: YES
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      ONLY_ACTIVE_ARCH: YES
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
       GCC_PREPROCESSOR_DEFINITIONS: DEBUG=1 $(inherited)
 targets:
@@ -41,7 +48,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
-        LSApplicationQueriesSchemes: [shortcuts]
+        LSApplicationQueriesSchemes: [shortcuts, greymirror]
         BGTaskSchedulerPermittedIdentifiers: [me.justlay.unbubble.export.*]
         UILaunchScreen: {}
         # iPhone turns to landscape; iPad takes every orientation and, without

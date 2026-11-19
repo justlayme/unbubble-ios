@@ -114,6 +114,7 @@ private struct HomeView: View {
             step("03", "Keep this screen open", "Unlocked and plugged in while Unbubble reads. Shortcuts may flash up now and then and brings you back.", done: false)
             Seam()
         }
+        LoopbackNotice()
         PrimaryButton(title: "Start export") { Task { await engine.start() } }
         if engine.shortcutAdded {
             QuietButton(title: "Add the Shortcut again") { Task { await engine.addShortcut() } }
@@ -178,6 +179,8 @@ private struct ReadingView: View {
             }
         }
         Text(detail).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+        // iPhone asks to allow 127.0.0.1 while the run is opening.
+        if engine.phase == .opening { LoopbackNotice() }
         if engine.phase == .paused {
             PrimaryButton(title: "Resume in Shortcuts") { Task { await engine.resume() } }
         }
@@ -250,6 +253,8 @@ private struct FinishedView: View {
     @State private var making = ""
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
+    /// The Grey Mirror answers its greymirror:// scheme (listed in LSApplicationQueriesSchemes).
+    private var greyMirrorInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "greymirror://")!) }
 
     var body: some View {
         Wordmark()
@@ -341,7 +346,13 @@ private struct FinishedView: View {
             }
             Text("The Grey Mirror reads the whole conversation and shows you the patterns inside it: who reaches out first, who pulls back, whether the interest is mutual, and the day the tone changed.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-            PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
+            // Installed: the CSV goes to the share sheet, where the reader picks The Grey
+            // Mirror themselves (nothing is sent until they do). Not installed: its App Store page.
+            if greyMirrorInstalled {
+                PrimaryButton(title: "Open in The Grey Mirror") { export(.csv) }
+            } else {
+                PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
+            }
             Text("A separate app from the makers of Unbubble, with a free preview. This export stays on your iPhone.")
                 .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
@@ -366,17 +377,11 @@ private struct FinishedView: View {
         }
     }
 
-    /// The App Store page once Textimony is on the store; its website until then, so
-    /// the button never lands on "not available".
+    /// textimony.io/ios sends iPhones to the App Store page once Textimony is on the
+    /// store, and to its website until then. Opened in Safari: Unbubble itself makes
+    /// no internet connection (see LoopbackNotice).
     private func openTextimony() async {
-        var live = false
-        if let url = URL(string: "https://itunes.apple.com/lookup?id=\(ExportEngine.textimonyAppID)"),
-           let (data, _) = try? await URLSession.shared.data(from: url),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let count = json["resultCount"] as? Int {
-            live = count > 0
-        }
-        openURL(live ? ExportEngine.textimonyStoreLink : ExportEngine.textimonySite)
+        openURL(ExportEngine.textimonyLink)
     }
 
     private func span(from oldest: TimeInterval, to newest: TimeInterval) -> String {
@@ -442,7 +447,7 @@ private struct FinishedView: View {
         failure = nil
         Task {
             do {
-                let record = try engine.record()
+                let record = try await engine.record()
                 let url: URL = try await Task.detached(priority: .userInitiated) {
                     switch format {
                     case .csv: return try Exporter.csv(record)
@@ -454,9 +459,6 @@ private struct FinishedView: View {
                 }.value
                 working = nil
                 file = ExportFile(url: url)
-            } catch let fault as OneSidedExport {
-                working = nil
-                failure = fault.localizedDescription
             } catch {
                 working = nil
                 failure = "Couldn't make the file: \(error.localizedDescription)"
@@ -506,5 +508,23 @@ private struct BalanceBar: View {
         }
         .frame(height: 6)
         .accessibilityHidden(true)
+    }
+}
+
+/// Owner, 2026-11-18: shown, in bold, before an export starts and while it opens, because
+/// iPhone asks whether the Shortcut may connect to 127.0.0.1, which reads like a website.
+/// It is this iPhone's own address for itself (LocalReceiver answers there only).
+struct LoopbackNotice: View {
+    static let text = "THIS APP DOES NOT CONNECT TO ANY OUTSIDE WEBSITE OR EVEN THE INTERNET AT ALL. 127.0.0.1 IS YOUR OWN PHONE'S ADDRESS FOR ITSELF. IT WILL ONLY WORK IF YOU SELECT ALLOW. THANKS!"
+
+    var body: some View {
+        Text(Self.text)
+            .font(.subheadline.weight(.heavy))
+            .foregroundStyle(Theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(Rectangle().stroke(Theme.signal, lineWidth: 2))
+            .accessibilityIdentifier("loopback-notice")
     }
 }

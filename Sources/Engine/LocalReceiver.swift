@@ -111,6 +111,13 @@ final class LocalReceiver: @unchecked Sendable {
         private var complete = false
         private(set) var isBroken = false
 
+        /// A batch of 500 messages is well under this; anything bigger isn't the
+        /// Shortcut and is dropped before it can fill memory. Files go to disk.
+        static let maxHead = 64 << 10
+        static let maxBody = 32 << 20
+        static let maxFile = 4 << 30
+        private var received = 0
+
         var request: Request? {
             guard complete, let path else { return nil }
             try? sink?.close()
@@ -124,6 +131,12 @@ final class LocalReceiver: @unchecked Sendable {
         }
 
         func add(_ data: Data) {
+            received += data.count
+            guard !isBroken else { return }
+            if received > (sink == nil ? Self.maxHead + Self.maxBody : Self.maxHead + Self.maxFile) {
+                isBroken = true
+                return
+            }
             buffer.append(data)
             if path == nil { readHead() }
             guard path != nil, !complete else { return }
@@ -137,7 +150,10 @@ final class LocalReceiver: @unchecked Sendable {
         }
 
         private func readHead() {
-            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else { return }
+            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > Self.maxHead { isBroken = true }
+                return
+            }
             guard let head = String(data: buffer[buffer.startIndex..<end.lowerBound], encoding: .utf8) else { isBroken = true; return }
             let lines = head.components(separatedBy: "\r\n")
             let parts = lines.first?.components(separatedBy: " ") ?? []
@@ -146,7 +162,8 @@ final class LocalReceiver: @unchecked Sendable {
                 let pair = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 if pair.count == 2 { headers[pair[0].lowercased()] = pair[1] }
             }
-            left = Int(headers["content-length"] ?? "") ?? 0
+            left = max(0, Int(headers["content-length"] ?? "") ?? 0)
+            if !parts[1].hasSuffix("/file"), left > Self.maxBody { isBroken = true; return }
             chunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
             wantsContinue = headers["expect"]?.lowercased().contains("100-continue") == true
             buffer = Data(buffer[end.upperBound...])
