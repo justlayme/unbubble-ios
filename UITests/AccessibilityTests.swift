@@ -40,7 +40,7 @@ final class AccessibilityTests: XCTestCase {
         audit(app, "home at AX5")
         attach(app, "home AX5")
         let again = app.buttons["Add the Shortcut again"]
-        for _ in 0..<8 where !again.isHittable { app.swipeUp() }
+        for _ in 0..<16 where !again.isHittable { app.swipeUp() }
         XCTAssertTrue(again.isHittable)
         audit(app, "home at AX5, scrolled")
         attach(app, "home AX5 scrolled")
