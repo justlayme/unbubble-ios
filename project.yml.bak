@@ -1,0 +1,73 @@
+name: Unbubble
+options:
+  bundleIdPrefix: me.justlay
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: KSK8PANM58
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.2.4"
+    CURRENT_PROJECT_VERSION: "15"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      GCC_PREPROCESSOR_DEFINITIONS: DEBUG=1 $(inherited)
+targets:
+  Unbubble:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: Resources
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.justlay.unbubble
+        PRODUCT_NAME: Unbubble
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Resources/Info.plist
+    scheme:
+      testTargets: [UnbubbleUITests]
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Unbubble
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationQueriesSchemes: [shortcuts]
+        BGTaskSchedulerPermittedIdentifiers: [me.justlay.unbubble.export.*]
+        UILaunchScreen: {}
+        # iPhone turns to landscape; iPad takes every orientation and, without
+        # UIRequiresFullScreen, resizes in Split View, Slide Over and Stage Manager.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIUserInterfaceStyle: Dark
+        CFBundleURLTypes:
+          - CFBundleURLName: me.justlay.unbubble
+            CFBundleURLSchemes: [unbubble]
+  # VoiceOver, Voice Control and text-size checks: XCUITest's accessibility audit on
+  # every screen, driven through the app's local receiver (Debug builds only).
+  UnbubbleUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Unbubble
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.justlay.unbubble.uitests
+        PRODUCT_NAME: UnbubbleUITests
+        TEST_TARGET_NAME: Unbubble
+    info:
+      path: UITests/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
