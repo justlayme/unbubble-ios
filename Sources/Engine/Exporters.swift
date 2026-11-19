@@ -25,8 +25,12 @@ enum Exporter {
         return "Unbubble - \(safe) - \(from) to \(to)"
     }
 
+    /// Created empty with complete-unless-open protection, which the writers keep.
     private static func destination(_ name: String, _ suffix: String) -> URL {
-        URL.temporaryDirectory.appending(path: "\(name).\(suffix)")
+        let url = URL.temporaryDirectory.appending(path: "\(name).\(suffix)")
+        try? FileManager.default.removeItem(at: url)
+        FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        return url
     }
 
     /// iOS marks an attachment's place in the text with an object-replacement
@@ -48,7 +52,7 @@ enum Exporter {
 
     static func csv(_ record: ExportRecord) throws -> URL {
         let url = destination(base(record), "csv")
-        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]))
+        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]), attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         _ = try handle.seekToEnd()
@@ -104,6 +108,7 @@ enum Exporter {
             do { try fileManager.copyItem(at: zipped, to: url) } catch { moved = error }
         }
         if let error = failure ?? moved { throw error }
+        protect(url)
         return url
     }
 
@@ -305,7 +310,13 @@ enum Exporter {
                 }
             }
         }
+        protect(url)
         return url
+    }
+
+    /// Readable only while the phone is unlocked or the file is open.
+    private static func protect(_ url: URL) {
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
     }
 
     private static func pdfFormat(_ chat: String) -> UIGraphicsPDFRendererFormat {

@@ -125,6 +125,8 @@ final class ExportEngine {
             if !saved.finished { preloadStored() }
         }
         receiver.start { request in await self.handle(request) }
+        receiver.allow(token: progress.token)
+        Self.sweepOldExports()
         run.onExpired = { [weak self] in self?.runStopped() }
         #if DEBUG
         // Drives the receiver with no Shortcut behind it: scripted requests in
@@ -189,6 +191,7 @@ final class ExportEngine {
 
     /// Ends a run of attachments, whole or cut short, keeping what has arrived.
     func stopFiles() {
+        receiver.allow(token: "")
         if var pass = progress.files {
             pass.stoppedEarly = !pass.isDone
             pass.index = pass.windows.count
@@ -203,6 +206,7 @@ final class ExportEngine {
 
     private func launch() async {
         guard !progress.token.isEmpty else { return }
+        receiver.allow(token: progress.token)
         errorLine = nil
         phase = .opening
         receiver.restart()
@@ -235,6 +239,7 @@ final class ExportEngine {
     /// Stops reading and keeps what has arrived. A run still going is told so
     /// at its next request, by the token no longer matching.
     func finishNow() {
+        receiver.allow(token: "")
         progress.finished = true
         progress.token = ""
         phase = .finished
@@ -245,6 +250,7 @@ final class ExportEngine {
     }
 
     func clear() {
+        receiver.allow(token: "")
         watcher?.cancel()
         run.finish()
         try? stream?.close()
@@ -264,6 +270,15 @@ final class ExportEngine {
         restartedAt = nil
         errorLine = nil
         updateIdleTimer()
+    }
+
+    /// Finished files ("Unbubble - …") wait in tmp only until the share sheet is
+    /// done with them; any left from an earlier launch are removed.
+    nonisolated static func sweepOldExports() {
+        let temporary = URL.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [] where name.hasPrefix("Unbubble - ") {
+            try? FileManager.default.removeItem(at: temporary.appending(path: name))
+        }
     }
 
     private func updateIdleTimer() {
@@ -617,6 +632,7 @@ final class ExportEngine {
         if let existing = try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int, existing == bytes { return ok }
         let unique = FileManager.default.fileExists(atPath: target.path) ? folder.appending(path: "\(UUID().uuidString.prefix(6))-\(name)") : target
         guard (try? FileManager.default.moveItem(at: temp, to: unique)) != nil else { return ok }
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: unique.path)
         append(SavedAttachment(time: date.timeIntervalSince1970, file: unique.lastPathComponent, bytes: bytes))
         pass.saved += 1
         pass.bytes += bytes
