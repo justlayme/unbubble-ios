@@ -29,12 +29,6 @@ struct RootView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .foregroundStyle(Theme.ink)
-        // The conversation is in: a read that just ended with messages, not one
-        // restored at launch. Once per version; iOS caps the sheet at three a year.
-        .onChange(of: engine.phase) { old, new in
-            guard new == .finished, old != .finished, engine.hasExport else { return }
-            ReviewAsk.once("ub.exportReviewVersion") { requestReview() }
-        }
         // VoiceOver: a new screen (home, reading, finished) moves focus to its top,
         // and a line that appears in orange is read out as it appears.
         .onChange(of: screen) { _, _ in AccessibilityNotification.ScreenChanged(nil).post() }
@@ -42,8 +36,6 @@ struct RootView: View {
             if let line { AccessibilityNotification.Announcement(line).post() }
         }
     }
-
-    @Environment(\.requestReview) private var requestReview
 
     private var screen: Int {
         switch engine.phase {
@@ -54,14 +46,27 @@ struct RootView: View {
     }
 }
 
-/// The system rating sheet, asked at most once per app version for each moment.
+/// The system rating sheet, asked at most once per app version.
+///
+/// Asked once the export has done its job: a file saved or sent from the share
+/// sheet. Not when the finished screen opens, where it covered the export
+/// options and the Grey Mirror and Textimony cards before the reader had their
+/// file. iOS shows the sheet three times a year at most, so one good moment
+/// beats two. A share to another app (The Grey Mirror) leaves Unbubble in the
+/// background, where iOS shows nothing: the ask waits for the reader to come
+/// back, and only an ask that could be shown counts as used.
 enum ReviewAsk {
     static func once(_ key: String, after delay: Double = 1.5, _ ask: @escaping @MainActor () -> Void) {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         guard UserDefaults.standard.string(forKey: key) != version else { return }
-        UserDefaults.standard.set(version, forKey: key)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard UserDefaults.standard.string(forKey: key) != version else { return }
+            UserDefaults.standard.set(version, forKey: key)
             ask()
         }
     }
