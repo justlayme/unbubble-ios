@@ -48,7 +48,9 @@ final class ExportEngine {
     /// ask which chat. Each version has its own name: a second copy under one name stops
     /// Shortcuts running either, and a new name is a fresh Add Shortcut for everyone.
     static let shortcutName = "Unbubble Export 5"
-    static let greyMirrorLink = URL(string: "https://apps.apple.com/app/id6799236359")!
+    /// A campaign link (provider token + `ct`), so App Store Analytics counts the
+    /// installs Unbubble's finished screen sends to The Grey Mirror.
+    static let greyMirrorLink = URL(string: "https://apps.apple.com/app/apple-store/id6799236359?pt=129228956&ct=unbubble-finished&mt=8")!
     /// Textimony, by the same people, for an export that is headed to court.
     static let textimonyAppID = "6795808979"
     static let textimonyStoreLink = URL(string: "https://apps.apple.com/app/id6795808979")!
