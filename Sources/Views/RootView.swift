@@ -256,6 +256,10 @@ private struct FinishedView: View {
     @State private var failure: String?
     /// The option being made, which names its progress bar for VoiceOver.
     @State private var making = ""
+    /// The reader's own date range (review, 2026-11-11: "declare the start and end date").
+    @State private var someDates = false
+    @State private var fromDate = Date()
+    @State private var toDate = Date()
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
     /// The Grey Mirror answers its greymirror:// scheme (listed in LSApplicationQueriesSchemes).
@@ -278,6 +282,10 @@ private struct FinishedView: View {
             }
             HistoryGrid(days: engine.progress.days)
             if oneSided != nil { oneSidedWarning() }
+            if let oldest = engine.progress.oldest, let newest = engine.progress.newest,
+               !Calendar.current.isDate(Date(timeIntervalSince1970: oldest), inSameDayAs: Date(timeIntervalSince1970: newest)) {
+                dateRange(oldest: Date(timeIntervalSince1970: oldest), newest: Date(timeIntervalSince1970: newest))
+            }
             VStack(spacing: 0) {
                 Seam()
                 // CSV leads (owner, 2026-11-11): it is the file The Grey Mirror
@@ -405,6 +413,27 @@ private struct FinishedView: View {
 
     private enum Format { case pdf, csv, bundle }
 
+    /// Export everything (the default), or only the days the reader picks.
+    private func dateRange(oldest: Date, newest: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $someDates.animation()) {
+                Text("Only export some dates").font(.headline).foregroundStyle(Theme.ink)
+            }
+            .tint(Theme.signal)
+            .onChange(of: someDates) { _, on in
+                if on { fromDate = oldest; toDate = newest }
+            }
+            if someDates {
+                DatePicker("From", selection: $fromDate, in: oldest...newest, displayedComponents: .date)
+                    .foregroundStyle(Theme.ink)
+                DatePicker("To", selection: $toDate, in: oldest...newest, displayedComponents: .date)
+                    .foregroundStyle(Theme.ink)
+                note("Every file below holds only the messages from these days.")
+            }
+        }
+        .disabled(working != nil)
+    }
+
     private func oneSidedWarning() -> some View {
         OfferCard(accent: .orange) {
             SmallLabel(text: "Check before you export", color: .orange).accessibilityAddTraits(.isHeader)
@@ -452,7 +481,8 @@ private struct FinishedView: View {
         failure = nil
         Task {
             do {
-                let record = try await engine.record()
+                var record = try await engine.record()
+                if someDates { record = record.within(from: fromDate, to: toDate) }
                 let url: URL = try await Task.detached(priority: .userInitiated) {
                     switch format {
                     case .csv: return try Exporter.csv(record)

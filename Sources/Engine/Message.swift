@@ -142,6 +142,23 @@ struct ExportRecord: Sendable {
                             unread: source.unread, capped: source.capped, sidesKnown: source.sidesKnown)
     }
 
+    /// Only the messages sent from the start of `from`'s day to the end of `to`'s day,
+    /// in the reader's calendar, with their attachments. Unread and capped counts
+    /// describe the whole read, so they are kept only when nothing is cut away.
+    func within(from: Date, to: Date, calendar: Calendar = .current) -> ExportRecord {
+        let start = calendar.startOfDay(for: min(from, to)).timeIntervalSince1970
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: max(from, to)))!.timeIntervalSince1970
+        var kept: [ExportedMessage] = []
+        var files: [Int: [SavedAttachment]] = [:]
+        for (index, message) in messages.enumerated() where message.time >= start && message.time < end {
+            if let saved = attachments[index] { files[kept.count] = saved }
+            kept.append(message)
+        }
+        let whole = kept.count == messages.count
+        return ExportRecord(chat: chat, messages: kept, sides: sides, attachments: files,
+                            unread: whole ? unread : 0, capped: whole ? capped : 0, sidesKnown: sidesKnown)
+    }
+
     func side(of message: ExportedMessage) -> Sides.Side {
         sidesKnown ? sides.side(of: message.label) : .unknown
     }
