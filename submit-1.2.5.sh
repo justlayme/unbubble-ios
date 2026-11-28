@@ -18,7 +18,7 @@ DRY=0; [[ "${1:-}" == "--dry-run" ]] && DRY=1
 PREPARE=0; [[ "${1:-}" == "--prepare" ]] && PREPARE=1
 [[ "${1:-}" == "--upload" ]] && PREPARE=2
 VERSION=1.2.5
-BUILD=16
+BUILD=17
 OUT=build/v124-b$BUILD
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 KEY=(--apiKey 43V66WY2W9 --apiIssuer 216cb34c-1d5e-47e5-bef9-a0bf617b1f79)
