@@ -3,18 +3,46 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(ExportEngine.self) private var engine
+    @Environment(NotesEngine.self) private var notes
+    /// Messages or Notes. Each keeps its own export; this picks which one is shown.
+    @AppStorage("ub.source") private var sourceName = ExportSource.messages.rawValue
+
+    private var source: ExportSource { ExportSource(rawValue: sourceName) ?? .messages }
+
+    /// The picker steps aside while an export is under way, so the reading screen stays
+    /// on what it's doing.
+    private var showsPicker: Bool {
+        switch source {
+        case .messages: engine.phase != .opening && engine.phase != .reading
+        case .notes: notes.phase != .opening && notes.phase != .reading
+        }
+    }
+
+    private var errorLine: String? { source == .messages ? engine.errorLine : notes.errorLine }
 
     var body: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    switch engine.phase {
-                    case .idle: HomeView()
-                    case .opening, .reading, .paused: ReadingView()
-                    case .finished: FinishedView()
+                    if showsPicker {
+                        SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue }))
                     }
-                    if let line = engine.errorLine {
+                    switch source {
+                    case .messages:
+                        switch engine.phase {
+                        case .idle: HomeView()
+                        case .opening, .reading, .paused: ReadingView()
+                        case .finished: FinishedView()
+                        }
+                    case .notes:
+                        switch notes.phase {
+                        case .idle: NotesHomeView()
+                        case .opening, .reading, .paused: NotesReadingView()
+                        case .finished: NotesFinishedView()
+                        }
+                    }
+                    if let line = errorLine {
                         Text(line).font(.footnote).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -32,17 +60,26 @@ struct RootView: View {
         // VoiceOver: a new screen (home, reading, finished) moves focus to its top,
         // and a line that appears in orange is read out as it appears.
         .onChange(of: screen) { _, _ in AccessibilityNotification.ScreenChanged(nil).post() }
-        .onChange(of: engine.errorLine) { _, line in
+        .onChange(of: errorLine) { _, line in
             if let line { AccessibilityNotification.Announcement(line).post() }
+        }
+        // An export that starts or comes back shows itself.
+        .onChange(of: notes.phase) { _, phase in
+            if phase == .opening || phase == .reading { sourceName = ExportSource.notes.rawValue }
+        }
+        .onChange(of: engine.phase) { _, phase in
+            if phase == .opening || phase == .reading { sourceName = ExportSource.messages.rawValue }
         }
     }
 
     private var screen: Int {
-        switch engine.phase {
-        case .idle: 0
-        case .opening, .reading, .paused: 1
-        case .finished: 2
+        let phase: Int = switch source {
+        case .messages:
+            switch engine.phase { case .idle: 0; case .opening, .reading, .paused: 1; case .finished: 2 }
+        case .notes:
+            switch notes.phase { case .idle: 0; case .opening, .reading, .paused: 1; case .finished: 2 }
         }
+        return phase + (source == .notes ? 10 : 0)
     }
 }
 

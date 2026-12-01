@@ -6,43 +6,30 @@ import CryptoKit
 
 /// Exports Notes the way ExportEngine exports a conversation: the app starts a
 /// Shortcut, the Shortcut reads what Apple lets only it read and posts it to this
-/// iPhone's loopback address, and the app keeps it. Notes is simpler than Messages:
-/// the Shortcut first reads every note's creation date, so the app knows how many
-/// notes there are and plans windows that hold a few dozen each.
+/// iPhone's loopback address, and the app keeps it. Nothing leaves the phone.
 ///
-/// Requests, in order: begin → probe (count and creation dates) → batch (one window
-/// of notes, columns joined with U+241E as Messages does) … → finalize. A run hands
-/// over to a fresh one (hop) every few hundred notes, because only the end of a
-/// Shortcut run frees its memory.
+/// The Shortcut is Unbubble Notes Export 2 (unbubble-publish/notes-shortcut/
+/// build-notes-export-2.py), the same Shortcut and request format the Notes and Lect
+/// web pages use: one POST per note, newest change first, to /shortcut/notes/v1/note
+/// with {title, body, folder, created, modified, total}, then /shortcut/notes/v1/done.
+/// Given a second input line it posts to 127.0.0.1:47822, here, instead of the web.
+/// A reply with "stop": 1 ends the run at that note.
 @Observable
 @MainActor
 final class NotesEngine {
 
     enum Phase: Equatable { case idle, opening, reading, paused, finished }
 
-    /// Its own port: the Messages receiver keeps 47821.
+    /// Its own port: the Messages receiver keeps 47821. Fixed in the Shortcut.
     static let port: UInt16 = 47822
     /// Each version has its own name: a second copy under one name stops Shortcuts
     /// running either, and a new name is a fresh Add Shortcut for everyone.
-    static let shortcutName = "Unbubble Notes 1"
-    /// The iCloud link of the signed "Unbubble Notes 1" Shortcut
-    /// (Shortcut/published/unbubble-notes-1.build.plist): it opens Apple's Add Shortcut
-    /// screen. A hosted .shortcut file only downloads to Files. Nil until the owner
-    /// publishes it from Shortcuts on the Mac (Share, Copy iCloud Link).
-    static let shortcutLink: URL? = nil
+    static let shortcutName = "Unbubble Notes Export 2"
+    /// The iCloud link of the signed "Unbubble Notes Export 2": it opens Apple's Add
+    /// Shortcut screen. A hosted .shortcut file only downloads to Files.
+    static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/UNBUBBLE_NOTES_EXPORT_2_LINK")!
+    /// With no note for this long, the run is taken to have stopped.
     static let quietLimit: TimeInterval = 90
-
-    private enum Run {
-        /// A run hands over after this many notes, this much text or this many windows.
-        static let hopNotes = 300
-        static let hopBytes = 48 << 20
-        static let passes = 150
-        /// Runs that may start a window without finishing it before it is split, or
-        /// passed over if it can't be.
-        static let tries = 3
-        /// The Shortcut's Find stops at this many notes.
-        static let ceiling = 1000
-    }
 
     private(set) var phase: Phase = .idle
     private(set) var progress = NotesProgress()
@@ -52,20 +39,19 @@ final class NotesEngine {
         didSet { UserDefaults.standard.set(shortcutAdded, forKey: Self.addedKey) }
     }
 
-    /// Forty long notes can be more than a batch of messages ever is.
+    /// One note per request; a very long note can still be tens of megabytes.
     private let receiver = LocalReceiver(port: NotesEngine.port, maxBody: 96 << 20)
     private let run = BackgroundRun()
-    /// How many of each note are stored, by content. A note on a window's edge comes
-    /// back in the next window too; two notes alike in one window both stay.
-    private var stored: [SHA256Digest: Int] = [:]
-    private var preload: Task<[SHA256Digest: Int], Never>?
+    /// The notes already stored, by content. A run started again sends every note
+    /// again from the newest; the ones already here are recognised and not kept twice.
+    private var stored: Set<SHA256Digest> = []
+    private var preload: Task<Set<SHA256Digest>, Never>?
     private var watcher: Task<Void, Never>?
     private var restartedAt: Int?
     private var background: UIBackgroundTaskIdentifier = .invalid
     private var cameBack = false
     private var startsOnReturn = false
     private var stream: FileHandle?
-    private var probeTimes: [TimeInterval]?
 
     /// Out of the phone's backups, like the messages export.
     nonisolated static let folder: URL = {
@@ -78,7 +64,6 @@ final class NotesEngine {
     }()
     private static var notesURL: URL { folder.appending(path: "notes.jsonl") }
     private static var progressURL: URL { folder.appending(path: "progress.json") }
-    private static var probeURL: URL { folder.appending(path: "probe.json") }
     private static var addedKey: String { "shortcutAdded.\(shortcutName)" }
     /// Finished files are named "Unbubble - Notes - …", so the launch sweep of
     /// "Unbubble - " files takes any left behind.
@@ -88,21 +73,28 @@ final class NotesEngine {
     var hasExport: Bool { noteCount > 0 }
     var isBusy: Bool { phase == .opening || phase == .reading || phase == .paused }
     var folderCount: Int { progress.folders.count }
+    /// Notes Export 2 reads folder names only, so folders are never split by account.
     var manyAccounts: Bool { NotesFolders.accounts(in: progress.folders.keys).count > 1 }
+    /// How far through the Shortcut's list the run has got, 0 to 1, once it has said how long the list is.
+    var fraction: Double? {
+        guard let total = progress.total, total > 0 else { return nil }
+        return min(1, Double(progress.position) / Double(total))
+    }
 
     init() {
         shortcutAdded = UserDefaults.standard.bool(forKey: Self.addedKey)
         if let data = try? Data(contentsOf: Self.progressURL),
            let saved = try? JSONDecoder().decode(NotesProgress.self, from: data) {
             progress = saved
-            phase = saved.finished ? .finished : (saved.plan != nil ? .paused : .idle)
+            phase = saved.finished ? .finished : (saved.kept > 0 || !saved.token.isEmpty ? .paused : .idle)
             if !saved.finished { preloadStored() }
         }
         receiver.start { request in await self.handle(request) }
+        receiver.allow(token: progress.finished ? "" : progress.token)
         run.onExpired = { [weak self] in self?.runStopped() }
         #if DEBUG
-        // UI tests and scripts on the Mac play the Shortcut (the Simulator shares the
-        // Mac's loopback address).
+        // UI tests and scripts on the Mac play the Shortcut, or run its Mac copy (the
+        // Simulator shares the Mac's loopback address).
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-ub-clear") {
             clear()
@@ -110,8 +102,11 @@ final class NotesEngine {
         }
         if arguments.contains("-ub-notes-added") { shortcutAdded = true }
         if let index = arguments.firstIndex(of: "-ub-notes-token"), index + 1 < arguments.count {
+            clear()
             progress.token = arguments[index + 1]
+            receiver.allow(token: progress.token)
             phase = .opening
+            UserDefaults.standard.set(ExportSource.notes.rawValue, forKey: "ub.source")
             watch()
         }
         if arguments.contains("-ub-write-notes") { writeTestFiles() }
@@ -121,33 +116,38 @@ final class NotesEngine {
     // MARK: Starting
 
     func addShortcut() async {
-        guard let link = Self.shortcutLink else {
-            errorLine = "The Notes Shortcut isn't ready to add yet. Please try again after the next update."
-            return
-        }
         shortcutAdded = true
-        await UIApplication.shared.open(link)
+        await UIApplication.shared.open(Self.shortcutLink)
     }
 
     /// The first export needs the Shortcut, and only the reader can add it, so this
     /// opens Apple's add screen and carries on when they come back.
     func start() async {
         guard shortcutAdded else {
-            startsOnReturn = Self.shortcutLink != nil
+            startsOnReturn = true
             await addShortcut()
             return
         }
         clear()
         progress.token = UUID().uuidString
+        save()
         await launch()
     }
 
+    /// Runs the Shortcut again. It starts from the newest note again; the notes
+    /// already here are passed over, so only the time is spent twice.
     func resume() async {
+        if progress.token.isEmpty { progress.token = UUID().uuidString }
+        progress.finished = false
+        progress.stoppedEarly = false
+        progress.position = 0
+        save()
         await launch()
     }
 
     private func launch() async {
         guard !progress.token.isEmpty else { return }
+        receiver.allow(token: progress.token)
         errorLine = nil
         phase = .opening
         receiver.restart()
@@ -155,7 +155,7 @@ final class NotesEngine {
         guard let link = Self.runLink(token: progress.token) else { return }
         guard UIApplication.shared.canOpenURL(link) else {
             errorLine = "Shortcuts isn't on this iPhone. Install it from the App Store, then try again."
-            phase = .idle
+            phase = hasExport ? .paused : .idle
             return
         }
         // iOS only opens another app for one that's on screen.
@@ -164,20 +164,26 @@ final class NotesEngine {
         watch()
     }
 
-    private static func runLink(token: String) -> URL? {
-        var link = URLComponents()
-        link.scheme = "shortcuts"
-        link.host = "run-shortcut"
-        link.queryItems = [URLQueryItem(name: "name", value: shortcutName), URLQueryItem(name: "input", value: "text"),
-                           URLQueryItem(name: "text", value: token)]
-        return link.url
+    /// The token, then "local": the second line sends the notes to this iPhone's
+    /// loopback address, never to the web. Shortcuts brings the reader back here when
+    /// the run ends, however it ends.
+    static func runLink(token: String) -> URL? {
+        let back = "unbubble://notes"
+        let params = [("name", shortcutName), ("input", "text"), ("text", token + "\nlocal"),
+                      ("x-success", back + "?result=success"), ("x-cancel", back + "?result=cancel"), ("x-error", back + "?result=error")]
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let query = params.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
+        return URL(string: "shortcuts://x-callback-url/run-shortcut?" + query)
     }
 
-    /// Stops reading and keeps what has arrived. A run still going is told so at its
-    /// next request, by the token no longer matching.
+    /// Stops reading and keeps what has arrived. A run still going is told to stop
+    /// at its next note, by the token no longer matching.
     func finishNow() {
+        progress.stoppedEarly = progress.total.map { progress.position < $0 } ?? !progress.doneReceived
         progress.finished = true
         progress.token = ""
+        receiver.allow(token: "")
         phase = .finished
         run.finish()
         updateIdleTimer()
@@ -186,11 +192,12 @@ final class NotesEngine {
     }
 
     func clear() {
+        receiver.allow(token: "")
         watcher?.cancel()
         run.finish()
         try? stream?.close()
         stream = nil
-        for url in [Self.notesURL, Self.progressURL, Self.probeURL] {
+        for url in [Self.notesURL, Self.progressURL] {
             try? FileManager.default.removeItem(at: url)
         }
         let temporary = URL.temporaryDirectory
@@ -200,7 +207,6 @@ final class NotesEngine {
         stored.removeAll()
         preload?.cancel()
         preload = nil
-        probeTimes = nil
         progress = NotesProgress()
         phase = .idle
         restartedAt = nil
@@ -235,6 +241,18 @@ final class NotesEngine {
         updateIdleTimer()
     }
 
+    /// Shortcuts came back through the run link: the run is over, whole or not.
+    func returned(result: String?) {
+        guard phase == .opening || phase == .reading else { return }
+        if progress.doneReceived { return }
+        phase = .paused
+        if result == "error" {
+            errorLine = "Shortcuts stopped before every note arrived. Check that you tapped Always Allow, then resume, or use what arrived."
+        }
+        updateIdleTimer()
+        save()
+    }
+
     private func endBackground() {
         if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
         background = .invalid
@@ -246,8 +264,8 @@ final class NotesEngine {
         save()
     }
 
-    /// A run iOS ended leaves nothing to restart it, so this screen does, once per
-    /// stopping point.
+    /// A run iOS ended leaves nothing to start it again, so this screen does, once
+    /// per stopping point.
     private func watch() {
         watcher?.cancel()
         watcher = Task { [weak self] in
@@ -258,10 +276,10 @@ final class NotesEngine {
                 self.phase = .paused
                 self.updateIdleTimer()
                 self.save()
-                let place = self.progress.index * 1000 + self.progress.tries
+                let place = self.noteCount
                 if UIApplication.shared.applicationState == .active, self.restartedAt != place {
                     self.restartedAt = place
-                    await self.launch()
+                    await self.resume()
                 }
             }
         }
@@ -273,146 +291,81 @@ final class NotesEngine {
         await receive(request)
     }
 
+    private static let stop: [String: Any] = ["ok": false, "stop": 1]
+
     private func receive(_ request: LocalReceiver.Request) async -> Data {
         let path = request.path
-        guard request.token == progress.token, !progress.token.isEmpty else {
-            // Not this export: nothing is kept, and the run is walked to its end.
-            return Self.json(path.hasSuffix("/finalize") ? Self.done : ["next": "finalize", "hop": 0])
+        guard request.token == progress.token, !progress.token.isEmpty, !progress.finished else {
+            // Not this export, or one the reader has finished: nothing is kept, and
+            // the run ends at this note.
+            return Self.json(Self.stop)
         }
         lastDelivery = Date()
         let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] ?? [:]
-        switch path {
-        case let path where path.hasSuffix("/begin"): return begin()
-        case let path where path.hasSuffix("/probe"): return probe(body)
-        case let path where path.hasSuffix("/batch"): return await batch(body, bytes: request.body.count)
-        case let path where path.hasSuffix("/finalize"):
+        if path.hasSuffix("/shortcut/notes/v1/note") { return await note(body) }
+        if path.hasSuffix("/shortcut/notes/v1/done") {
+            progress.doneReceived = true
             finishNow()
-            return Self.json(Self.done)
-        default: return Self.json(["error": "Unknown request."])
+            return Self.json(["ok": true, "received": noteCount])
         }
+        return Self.json(["ok": false, "error": "Unknown request."])
     }
 
-    private static let done: [String: Any] = ["next": "", "returnUrl": "unbubble://notes"]
-
-    private func begin() -> Data {
-        phase = .reading
-        updateIdleTimer()
-        progress.runRead = 0
-        progress.runPasses = 0
-        progress.runBytes = 0
-        guard var plan = progress.plan else {
-            save()
-            return Self.json(["next": "probe", "hop": 0])
-        }
-        progress.tries += 1
-        if progress.tries > Run.tries, progress.index < plan.count {
-            // This window has started several runs and finished none: too much for one
-            // run, or a note iOS can't hand over. Read it in two; one that can't be
-            // split is passed over and said so on the record.
-            let window = plan[progress.index]
-            if let halves = NotesPlan.split(window, times: loadProbe()) {
-                plan.replaceSubrange(progress.index...progress.index, with: halves)
-            } else {
-                progress.skipped += window.count
-                progress.index += 1
-            }
-            progress.plan = plan
-            progress.tries = 1
-        }
-        save()
-        return Self.json(next())
-    }
-
-    /// The first look: how many notes there are, and when each was made.
-    private func probe(_ body: [String: Any]) -> Data {
-        let count = Int("\(body["n"] ?? 0)") ?? 0
-        let times = Self.list(body, "t").compactMap { Self.date($0.trimmingCharacters(in: .whitespaces))?.timeIntervalSince1970 }
-        progress.total = count
-        guard count > 0, !times.isEmpty else {
-            finishNow()
-            return Self.json(["next": "finalize", "hop": 0])
-        }
-        progress.plan = NotesPlan.windows(times: times)
-        progress.index = 0
-        progress.tries = 0
-        probeTimes = times
-        if let data = try? JSONEncoder().encode(times) {
-            try? data.write(to: Self.probeURL, options: [.atomic, .completeFileProtectionUnlessOpen])
-        }
-        save()
-        return Self.json(next())
-    }
-
-    private func batch(_ body: [String: Any], bytes: Int) async -> Data {
+    private func note(_ body: [String: Any]) async -> Data {
         await loadStored()
-        // A newer request may have cleared or finished this export while the file loaded.
-        guard !progress.token.isEmpty, var plan = progress.plan, progress.index < plan.count else {
-            return Self.json(["next": "finalize", "hop": 0])
+        // The reader may have finished or cleared this export while the file loaded.
+        guard !progress.token.isEmpty, !progress.finished else { return Self.json(Self.stop) }
+        if phase != .reading {
+            phase = .reading
+            updateIdleTimer()
         }
-        let n = Int("\(body["n"] ?? 0)") ?? 0
-        progress.runRead += n
-        progress.runPasses += 1
-        progress.runBytes += bytes
-        phase = .reading
-        let columns = ["h", "b", "f", "a", "c", "m", "p"].map { Self.list(body, $0) }
-        let aligned = n == 0 || columns.allSatisfy { $0.count == n }
-        if !aligned, let halves = NotesPlan.split(plan[progress.index], times: loadProbe()) {
-            // A column with more or fewer items than notes: read again in halves, down
-            // to one note, which always lines up.
-            plan.replaceSubrange(progress.index...progress.index, with: halves)
-            progress.plan = plan
-            save()
-            return Self.json(next())
+        progress.position += 1
+        if let total = Int("\(body["total"] ?? "")".trimmingCharacters(in: .whitespaces)), total > 0 {
+            progress.total = max(total, progress.position)
         }
-        if aligned, n > 0 {
-            keep(titles: columns[0], texts: columns[1], folders: columns[2], accounts: columns[3],
-                 created: columns[4], modified: columns[5], pinned: columns[6])
-        } else if !aligned {
-            progress.unread += n
-        }
-        if n >= Run.ceiling { progress.capped += 1 }
-        progress.index += 1
-        progress.tries = 0
-        let fraction = Double(progress.index) / Double(max(plan.count, 1))
-        run.report(fraction: fraction, title: "Exporting notes", subtitle: "\(noteCount.formatted()) notes")
+        if let note = Self.note(from: body) { keep(note) } else { progress.unread += 1 }
+        run.report(fraction: fraction ?? 0, title: "Exporting notes", subtitle: "\(noteCount.formatted()) notes")
         save()
-        return Self.json(next())
+        return Self.json(["ok": true])
     }
 
-    private func next() -> [String: Any] {
-        guard let plan = progress.plan, progress.index < plan.count else { return ["next": "finalize", "hop": 0] }
-        let window = plan[progress.index]
-        let hop = progress.runRead >= Run.hopNotes || progress.runBytes >= Run.hopBytes || progress.runPasses >= Run.passes
-        return ["next": "batch", "wf": Self.stamp(window.from, widen: -1), "wt": Self.stamp(window.to, widen: 1), "hop": hop ? 1 : 0]
+    /// A note as Notes Export 2 posts it: title, body, folder, and ISO 8601 created
+    /// and modified dates. Nil for a request with nothing in it.
+    nonisolated static func note(from body: [String: Any]) -> ExportedNote? {
+        func text(_ key: String) -> String {
+            guard let value = body[key], !(value is NSNull) else { return "" }
+            return value as? String ?? "\(value)"
+        }
+        let title = text("title"), content = text("body").replacingOccurrences(of: "\r\n", with: "\n")
+        guard !title.isEmpty || !content.isEmpty else { return nil }
+        let createdStamp = text("created").trimmingCharacters(in: .whitespaces)
+        let modifiedStamp = text("modified").trimmingCharacters(in: .whitespaces)
+        let modified = date(modifiedStamp)?.timeIntervalSince1970
+        // Notes always has a creation date; if one ever fails to read, the note is
+        // kept under its last change rather than lost.
+        let created = date(createdStamp)?.timeIntervalSince1970 ?? modified ?? 0
+        return ExportedNote(title: title, text: content, folder: text("folder").trimmingCharacters(in: .whitespacesAndNewlines),
+                            account: "", created: created, createdStamp: createdStamp,
+                            modified: modified, modifiedStamp: modifiedStamp, pinned: false)
     }
 
-    private func keep(titles: [String], texts: [String], folders: [String], accounts: [String],
-                      created: [String], modified: [String], pinned: [String]) {
+    private func keep(_ note: ExportedNote) {
+        let key = Self.key(note)
+        guard stored.insert(key).inserted else { return }
         openStream()
-        let encoder = JSONEncoder()
-        var inWindow: [SHA256Digest: Int] = [:]
-        for index in titles.indices {
-            let stamp = created[index].trimmingCharacters(in: .whitespaces)
-            guard let date = Self.date(stamp) else { progress.unread += 1; continue }
-            let changed = modified[index].trimmingCharacters(in: .whitespaces)
-            let note = ExportedNote(title: titles[index], text: texts[index], folder: folders[index], account: accounts[index],
-                                   created: date.timeIntervalSince1970, createdStamp: stamp,
-                                   modified: Self.date(changed)?.timeIntervalSince1970, modifiedStamp: changed,
-                                   pinned: Self.truthy(pinned[index]))
-            let key = Self.key(note)
-            inWindow[key, default: 0] += 1
-            guard inWindow[key, default: 0] > stored[key, default: 0] else { continue }
-            guard var line = try? encoder.encode(note) else { continue }
-            stored[key] = inWindow[key]
-            line.append(0x0A)
-            try? stream?.write(contentsOf: line)
-            progress.folders[note.folderKey, default: 0] += 1
-            progress.days[String(stamp.prefix(10)), default: 0] += 1
-            progress.words += note.words
+        guard var line = try? JSONEncoder().encode(note) else { return }
+        line.append(0x0A)
+        try? stream?.write(contentsOf: line)
+        progress.folders[note.folderKey, default: 0] += 1
+        if note.created > 0 {
+            progress.days[Self.dayFormat.string(from: Date(timeIntervalSince1970: note.created)), default: 0] += 1
             progress.oldest = min(progress.oldest ?? note.created, note.created)
             progress.newest = max(progress.newest ?? note.created, note.created)
         }
+        progress.words += note.words
     }
+
+    private static let dayFormat = Exporter.fixed("yyyy-MM-dd")
 
     nonisolated static func key(_ note: ExportedNote) -> SHA256Digest {
         SHA256.hash(data: Data("\(note.createdStamp)\u{1F}\(note.title)\u{1F}\(note.folderKey)\u{1F}\(note.text)".utf8))
@@ -433,10 +386,10 @@ final class NotesEngine {
         guard preload == nil else { return }
         let url = Self.notesURL
         preload = Task.detached(priority: .userInitiated) {
-            var keys: [SHA256Digest: Int] = [:]
+            var keys: Set<SHA256Digest> = []
             let decoder = JSONDecoder()
             try? MessageFile.lines(in: url) { line in
-                if let note = try? decoder.decode(ExportedNote.self, from: line) { keys[NotesEngine.key(note), default: 0] += 1 }
+                if let note = try? decoder.decode(ExportedNote.self, from: line) { keys.insert(NotesEngine.key(note)) }
             }
             return keys
         }
@@ -451,14 +404,7 @@ final class NotesEngine {
         guard let preload else { return }
         let keys = await preload.value
         self.preload = nil
-        if stored.isEmpty { stored = keys }
-    }
-
-    private func loadProbe() -> [TimeInterval] {
-        if let probeTimes { return probeTimes }
-        let times = (try? Data(contentsOf: Self.probeURL)).flatMap { try? JSONDecoder().decode([TimeInterval].self, from: $0) } ?? []
-        probeTimes = times
-        return times
+        if stored.isEmpty { stored = keys } else { stored.formUnion(keys) }
     }
 
     // MARK: Files
@@ -471,7 +417,7 @@ final class NotesEngine {
 
     func recordSource() -> NotesRecord.Source {
         try? stream?.synchronize()
-        return NotesRecord.Source(notesURL: Self.notesURL, total: progress.total, unread: progress.unread, skipped: progress.skipped)
+        return NotesRecord.Source(notesURL: Self.notesURL, total: progress.stoppedEarly ? nil : progress.total, unread: progress.unread)
     }
 
     /// The finished export, read from disk off the main thread.
@@ -493,47 +439,23 @@ final class NotesEngine {
             for url in made {
                 try? FileManager.default.copyItem(at: url, to: target.appending(path: url.lastPathComponent))
             }
-            try? Data("\(made.count)".utf8).write(to: target.appending(path: "done"))
+            try? Data("\(made.count) \(record.notes.count)".utf8).write(to: target.appending(path: "done"))
         }
     }
     #endif
 
     // MARK: Helpers
 
-    private static func list(_ body: [String: Any], _ key: String) -> [String] {
-        String(describing: body[key] ?? "").components(separatedBy: "\u{241E}")
-    }
-
-    private static func truthy(_ value: String) -> Bool {
-        ["yes", "true", "1"].contains(value.trimmingCharacters(in: .whitespaces).lowercased())
-    }
-
-    private static let isoFormatter = ISO8601DateFormatter()
-    private static let isoFractional: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let isoFormatter = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
-    static func date(_ value: String?) -> Date? {
+    nonisolated static func date(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
         return isoFormatter.date(from: value) ?? isoFractional.date(from: value)
-    }
-
-    /// Wall-clock text, which the Shortcut's Get Dates reads as local time. In the
-    /// hour a clock goes back, that text names two moments; the window is widened by
-    /// the hour on that side (`widen` -1 for its start, +1 for its end) so whichever
-    /// one Shortcuts takes, no note falls outside it.
-    static func stamp(_ ms: Double, widen: Double, zone: TimeZone = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = zone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        let date = Date(timeIntervalSince1970: ms / 1000)
-        let text = formatter.string(from: date)
-        let twice = formatter.string(from: date.addingTimeInterval(3600)) == text || formatter.string(from: date.addingTimeInterval(-3600)) == text
-        return twice ? formatter.string(from: date.addingTimeInterval(widen * 3600)) : text
     }
 
     private static func json(_ value: [String: Any]) -> Data {

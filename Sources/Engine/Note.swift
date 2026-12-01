@@ -86,74 +86,27 @@ enum NotesFolders {
     }
 }
 
-/// A stretch of creation dates for one Find: milliseconds since 1970, notes created
-/// after `from` and before `to`.
-struct NotesWindow: Codable, Sendable, Equatable {
-    let from: Double
-    let to: Double
-    /// How many notes the first look counted in it.
-    let count: Int
-}
-
-/// The windows an export reads, worked out from every note's creation date, which
-/// the Shortcut reads first. Exact, where Messages has to guess: a window holds at
-/// most `most` notes, so its request stays small and the Shortcut's memory low.
-enum NotesPlan {
-    static let most = 40
-
-    /// `times`: creation dates, in seconds. Windows run newest first. Notes made in
-    /// the same second always share a window (the Find can't tell them apart), and
-    /// each window reaches a second past its notes on both sides, so a note on a
-    /// boundary is read twice rather than never. The second copy is recognised.
-    static func windows(times: [TimeInterval], most: Int = most) -> [NotesWindow] {
-        var windows: [NotesWindow] = []
-        var group: [TimeInterval] = []
-        func close() {
-            guard let newest = group.first, let oldest = group.last else { return }
-            windows.append(NotesWindow(from: (oldest.rounded(.down) - 1) * 1000, to: (newest.rounded(.down) + 2) * 1000, count: group.count))
-            group.removeAll(keepingCapacity: true)
-        }
-        for time in times.sorted(by: >) {
-            if group.count >= most, let last = group.last, last.rounded(.down) != time.rounded(.down) { close() }
-            group.append(time)
-        }
-        close()
-        return windows
-    }
-
-    /// A window in two, by the notes the first look counted in it. Nil when it
-    /// can't be: one note, or every note in it made in the same second.
-    static func split(_ window: NotesWindow, times: [TimeInterval]) -> [NotesWindow]? {
-        let inside = times.filter { $0 * 1000 > window.from && $0 * 1000 < window.to }
-        guard Set(inside.map { $0.rounded(.down) }).count > 1 else { return nil }
-        let halves = windows(times: inside, most: max(1, (inside.count + 1) / 2))
-        return halves.count > 1 ? halves : nil
-    }
-}
-
-/// Where a notes export has got to, saved after every window so a stopped run resumes.
+/// Where a notes export has got to, saved after every note so a stopped run can be
+/// picked up, or finished with what arrived.
 struct NotesProgress: Codable, Sendable {
     var token = ""
-    /// How many notes the first look found, and the windows it planned. Nil until then.
+    /// How many notes the Shortcut's Find returned, as it says with each note. Nil
+    /// until the first note arrives.
     var total: Int?
-    var plan: [NotesWindow]?
-    var index = 0
-    /// Runs that started the current window without finishing it.
-    var tries = 0
-    var runRead = 0
-    var runPasses = 0
-    var runBytes = 0
+    /// Notes the current run has sent, kept or recognised as already here.
+    var position = 0
     /// Notes kept, by folder key, and by the day each was made.
     var folders: [String: Int] = [:]
     var days: [String: Int] = [:]
     var words = 0
     var oldest: TimeInterval?
     var newest: TimeInterval?
-    /// Said out loud on the record: notes iOS returned in a form that couldn't be
-    /// read, notes in windows given up on, and windows that reached the Find's limit.
+    /// Requests that carried no note.
     var unread = 0
-    var skipped = 0
-    var capped = 0
+    /// The Shortcut said it had sent every note.
+    var doneReceived = false
+    /// The reader finished before the Shortcut had sent every note.
+    var stoppedEarly = false
     var finished = false
 
     var kept: Int { folders.values.reduce(0, +) }
@@ -171,9 +124,9 @@ struct NotesRecord: Sendable {
 
     struct Source: Sendable {
         let notesURL: URL
+        /// Nil when the reader stopped early: what didn't arrive then is their choice, not a loss.
         let total: Int?
         let unread: Int
-        let skipped: Int
     }
 
     init(notes: [ExportedNote], missing: Int = 0, unread: Int = 0) {
@@ -203,7 +156,7 @@ struct NotesRecord: Sendable {
                 if let note = try? decoder.decode(ExportedNote.self, from: line) { notes.append(note) }
             }
         }
-        let missing = source.total.map { max(0, $0 - notes.count - source.unread) } ?? source.skipped
+        let missing = source.total.map { max(0, $0 - notes.count - source.unread) } ?? 0
         return NotesRecord(notes: notes, missing: missing, unread: source.unread)
     }
 

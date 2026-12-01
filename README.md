@@ -1,6 +1,6 @@
 # Unbubble for iPhone
 
-Export a conversation from Messages on an iPhone, with no computer, as a PDF or a CSV, with its photos and files if you want them. Free and open source.
+Export a conversation from Messages on an iPhone, with no computer, as a PDF or a CSV, with its photos and files if you want them. Or export every note in Notes as Markdown files in their folders, a PDF or a CSV. Free and open source.
 
 ## How it works
 
@@ -13,6 +13,10 @@ Find Messages can't filter by conversation and stops at about 500 results, so th
 
 Nothing leaves the phone. See [PRIVACY.md](PRIVACY.md).
 
+### Notes
+
+Notes works the same way, simpler: the app listens on `127.0.0.1:47822` and runs **Unbubble Notes Export 2** (built by `unbubble-publish/notes-shortcut/build-notes-export-2.py`), the Shortcut the unbubble.my Notes page also uses. It finds every note, newest change first, and posts each one (title, text, folder, created and modified dates, and how many there are in all) to the app. The app's run link gives it a second input line, which points it at the loopback address instead of the web. The app keeps each note once, however often a run sends it, and its reply can tell the Shortcut to stop, which is how "Stop and use what arrived" ends a run.
+
 **Needs iOS 26 or later**, where Apple added the Messages actions. On iOS 26 Shortcuts stops with "There was a problem running" when it reads a conversation's recipients, so there the Shortcut skips them, and the app tells a group chat apart by its senders instead: three or more named people.
 
 ## Output
@@ -20,6 +24,7 @@ Nothing leaves the phone. See [PRIVACY.md](PRIVACY.md).
 - **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, photos, and a SHA-256 fingerprint of its contents.
 - **CSV:** timestamp with zone, date, time, sender, direction, type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped.
 - **CSV with attachments:** a zip of the CSV and a folder of the conversation's files.
+- **Notes:** a zip of Markdown files, one per note in a folder per Notes folder, with title and dates in front matter; a PDF with a cover page and a SHA-256 fingerprint; or a CSV with one row per note. Photos, drawings and files inside notes stay in Notes.
 
 ## Building
 
@@ -30,4 +35,4 @@ xcodegen generate
 open Unbubble.xcodeproj
 ```
 
-Debug builds accept `-ub-token <token>`, which drives the receiver with scripted requests and no Shortcut behind it. The Simulator shares the Mac's loopback address, so a script on the Mac can play the part of the Shortcut.
+Debug builds accept `-ub-token <token>` (Messages) and `-ub-notes-token <token>` (Notes; `dev/notes-e2e.sh` plays a run), which drives the receiver with scripted requests and no Shortcut behind it. The Simulator shares the Mac's loopback address, so a script on the Mac can play the part of the Shortcut.

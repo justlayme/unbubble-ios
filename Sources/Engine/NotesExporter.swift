@@ -23,12 +23,14 @@ enum NotesExporter {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         _ = try handle.seekToEnd()
-        try handle.write(contentsOf: Data("Title,Folder,Account,Created,Modified,Pinned,Attachments,Words,Text\r\n".utf8))
+        // Columns for what the Shortcut reads. Notes doesn't hand Shortcuts a note's
+        // account or whether it is pinned, so there are no columns for those.
+        try handle.write(contentsOf: Data("Title,Folder,Created,Modified,Attachments,Words,Text\r\n".utf8))
         var chunk = ""
         for note in record.notes {
             let text = note.shownText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let row = [note.shownTitle, NotesFolders.parts(note.folderKey).folder, note.account, note.createdStamp, note.modifiedStamp,
-                       note.pinned ? "Yes" : "No", String(note.attachmentCount), String(note.words), text.isEmpty ? noText : text]
+            let row = [note.shownTitle, NotesFolders.parts(note.folderKey).folder, note.createdStamp, note.modifiedStamp,
+                       String(note.attachmentCount), String(note.words), text.isEmpty ? noText : text]
             chunk += row.map(Exporter.cell).joined(separator: ",") + "\r\n"
             if chunk.utf8.count > 1 << 18 { try handle.write(contentsOf: Data(chunk.utf8)); chunk = "" }
         }

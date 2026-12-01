@@ -1,0 +1,55 @@
+--- a/site/public/messages.html
++++ b/site/public/messages.html
+@@ -40,7 +40,8 @@
+         { "@type": "Question", "name": "Do I need a Mac or PC to export iMessages?", "acceptedAnswer": { "@type": "Answer", "text": "No. The Unbubble iPhone app collects the conversation and creates the export directly on the phone through an Apple Shortcut you approve." } },
+         { "@type": "Question", "name": "How do I export iMessage to PDF for free?", "acceptedAnswer": { "@type": "Answer", "text": "Install Unbubble, add its export shortcut, choose a conversation, collect the available history, and select PDF. Save the PDF to Files or share it from your iPhone." } },
+         { "@type": "Question", "name": "How do I save iMessage to CSV?", "acceptedAnswer": { "@type": "Answer", "text": "Choose CSV after collecting the conversation. Each message has its own row with sender, timestamp, and text. Choose CSV with attachments to include available files in a ZIP." } },
+-        { "@type": "Question", "name": "Where do my messages go?", "acceptedAnswer": { "@type": "Answer", "text": "The iPhone app processes the conversation locally. Your exported files stay on your phone until you choose to save or share them." } }
++        { "@type": "Question", "name": "Where do my messages go?", "acceptedAnswer": { "@type": "Answer", "text": "The iPhone app processes the conversation locally. Your exported files stay on your phone until you choose to save or share them." } },
++        { "@type": "Question", "name": "Can Unbubble export Apple Notes too?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Choose Notes at the top of the iPhone app and add the Notes Shortcut once. Unbubble exports every note as Markdown files in their folders, a PDF or a CSV, with the dates each was made and last changed. Like messages, the notes stay on your iPhone." } }
+       ]
+     }
+   ]
+@@ -277,6 +278,7 @@
+       </article>
+     </div>
+     <p class="note">Exports work on one-to-one conversations.</p>
++    <p class="note">The app also exports <strong>Apple Notes</strong>: every note as Markdown files in their folders, a PDF or a CSV, on your iPhone. <a href="/notes">More on notes</a>.</p>
+   </div>
+ </section>
+ 
+@@ -324,6 +326,7 @@
+     <details><summary>How do I export iMessage to PDF for free?</summary><p>Install Unbubble, add its export shortcut, choose a conversation, collect the available history, and select PDF. Save the PDF to Files or share it from your iPhone.</p></details>
+     <details><summary>How do I save iMessage to CSV?</summary><p>Choose CSV after collecting the conversation. Each message has its own row with sender, timestamp, and text. Choose CSV with attachments to include available files in a ZIP.</p></details>
+     <details><summary>Where do my messages go?</summary><p>The iPhone app processes the conversation locally. Your exported files stay on your phone until you choose to save or share them.</p></details>
++    <details><summary>Can Unbubble export Apple Notes too?</summary><p>Yes. Choose Notes at the top of the iPhone app and add the Notes Shortcut once. Unbubble exports every note as Markdown files in their folders, a PDF or a CSV, with the dates each was made and last changed. Like messages, the notes stay on your iPhone.</p></details>
+   </div>
+ </section>
+ 
+--- a/site/public/notes.html
++++ b/site/public/notes.html
+@@ -35,6 +35,7 @@
+         { "@type": "Question", "name": "How do I export all my Apple Notes from iPhone?", "acceptedAnswer": { "@type": "Answer", "text": "Open unbubble.my/notes/app in Safari, add the Unbubble Notes Export Shortcut, and tap Export my notes. The Shortcut reads every note on your iPhone and sends it to your Unbubble Notes workspace, where you download Markdown, PDF, CSV, JSON or text." } },
+         { "@type": "Question", "name": "Do I need a Mac or PC?", "acceptedAnswer": { "@type": "Answer", "text": "No. Everything runs from your iPhone: an Apple Shortcut reads the notes and Safari downloads the export." } },
+         { "@type": "Question", "name": "Can I export Apple Notes to Markdown with folders?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The Markdown download is a ZIP with one file per note, sorted into your Notes folders, with the title and created and modified dates at the top of each file." } },
++        { "@type": "Question", "name": "Can I export my notes without them leaving my iPhone?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. The free Unbubble iPhone app exports your notes on the phone itself, as Markdown, PDF or CSV, through an Apple Shortcut. Nothing is uploaded, so there is no AI analysis there." } },
+         { "@type": "Question", "name": "Where do my notes go?", "acceptedAnswer": { "@type": "Answer", "text": "The Shortcut sends your notes to your private Unbubble Notes workspace so you can download and analyze them. They stay there until you delete them, and idle workspaces are deleted after 60 days. AI analysis runs only when you ask for it, with codes, addresses and card numbers stripped first." } }
+       ]
+     }
+@@ -199,7 +200,7 @@
+     <div>
+       <span class="mono" style="color:var(--signal)">04 — Privacy</span>
+       <p class="big" style="margin-top:1.2rem">Plain about <em>where notes go.</em></p>
+-      <p style="color:var(--paper-dim);margin-top:1.4rem;max-width:46ch">Unlike the Unbubble messages exporter, which works only on your phone, Unbubble Notes saves your notes to a private online workspace so you can download and analyze them. They stay there until you delete them.</p>
++      <p style="color:var(--paper-dim);margin-top:1.4rem;max-width:46ch">Unlike the Unbubble iPhone app, which works only on your phone, Unbubble Notes saves your notes to a private online workspace so you can download and analyze them. They stay there until you delete them. Want a plain export that never leaves your phone? <a href="https://apps.apple.com/app/id6829522001">The Unbubble app exports notes too.</a></p>
+     </div>
+     <ul class="no-list">
+       <li><span>Account</span><span>None. A private key in your browser</span></li>
+@@ -218,6 +219,7 @@
+     <details><summary>Do I need a Mac or PC?</summary><p>No. Everything runs from your iPhone: an Apple Shortcut reads the notes and Safari downloads the export.</p></details>
+     <details><summary>Can I export Apple Notes to Markdown with folders?</summary><p>Yes. The Markdown download is a ZIP with one file per note, sorted into your Notes folders, with the title and created and modified dates at the top of each file.</p></details>
+     <details><summary>Do locked notes export?</summary><p>Shortcuts may not be able to read a locked note's text, so unlock any you want to include before you export.</p></details>
++    <details><summary>Can I export my notes without them leaving my iPhone?</summary><p>Yes. The free <a href="https://apps.apple.com/app/id6829522001">Unbubble iPhone app</a> exports your notes on the phone itself, as Markdown files in their folders, a PDF or a CSV, through an Apple Shortcut. Nothing is uploaded, so there is no AI analysis there. Choose Notes at the top of the app.</p></details>
+     <details><summary>Where do my notes go?</summary><p>The Shortcut sends your notes to your private Unbubble Notes workspace so you can download and analyze them. They stay there until you delete them, and idle workspaces are deleted after 60 days. AI analysis runs only when you ask for it, with codes, addresses and card numbers stripped first.</p></details>
+   </div>
+ </section>

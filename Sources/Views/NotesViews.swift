@@ -124,9 +124,10 @@ struct NotesReadingView: View {
                 PixelMark(alive: true).frame(height: 180).frame(maxWidth: .infinity).padding(.vertical, 6)
             }
         }
-        if let plan = notes.progress.plan, !plan.isEmpty {
-            ProgressView(value: Double(min(notes.progress.index, plan.count)), total: Double(plan.count)).tint(Theme.signal)
+        if let fraction = notes.fraction {
+            ProgressView(value: fraction).tint(Theme.signal)
                 .accessibilityLabel(title)
+                .accessibilityValue("\(notes.progress.position.formatted()) of \(notes.progress.total ?? 0) notes sent")
         }
         if notes.noteCount > 0 {
             HistoryGrid(days: notes.progress.days, noun: ("note", "notes"))
@@ -142,7 +143,7 @@ struct NotesReadingView: View {
             PrimaryButton(title: "Resume in Shortcuts") { Task { await notes.resume() } }
         }
         if notes.hasExport {
-            QuietButton(title: "Finish with these \(notes.noteCount.formatted())") { notes.finishNow() }
+            QuietButton(title: "Stop and use the \(notes.noteCount.formatted()) that arrived") { notes.finishNow() }
         }
         if notes.phase == .opening {
             QuietButton(title: "Add the Notes Shortcut again") { Task { await notes.addShortcut() } }
@@ -154,7 +155,7 @@ struct NotesReadingView: View {
         switch notes.phase {
         case .opening: "Opening Shortcuts"
         case .paused: "Paused"
-        default: notes.progress.total == nil ? "Counting your notes" : "Reading your notes"
+        default: "Reading your notes"
         }
     }
 
@@ -167,8 +168,8 @@ struct NotesReadingView: View {
     private var detail: String {
         switch notes.phase {
         case .opening: "Tap Always Allow whenever iPhone asks."
-        case .paused: "Nothing is lost. Everything so far is saved on this iPhone. Resume to carry on from there, or finish with what you have."
-        default: "Keep this screen open, unlocked and plugged in. Shortcuts may flash up now and then, then brings you back. Your notes stay on this iPhone."
+        case .paused: "Nothing is lost: every note that arrived is saved on this iPhone. Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
+        default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this iPhone. Keep the phone unlocked; Shortcuts brings you back when it's done. Your notes never leave this iPhone."
         }
     }
 
@@ -229,7 +230,9 @@ struct NotesFinishedView: View {
                 option(.table, "CSV", "A spreadsheet with one row per note: title, folder, the day it was made and last changed, and its text.") { export(.csv) }
                 Seam()
             }
-            if notes.progress.unread + notes.progress.skipped > 0 || missing > 0 {
+            if notes.progress.stoppedEarly {
+                note(stoppedLine)
+            } else if notes.progress.unread > 0 || missing > 0 {
                 note(notMovedLine)
             }
             note("Photos, drawings and files inside notes stay in Notes. Each file says how many a note has.")
@@ -263,8 +266,13 @@ struct NotesFinishedView: View {
     }
 
     private var notMovedLine: String {
-        let count = max(missing, notes.progress.unread + notes.progress.skipped)
+        let count = max(missing, notes.progress.unread)
         return "\(count.formatted()) of the notes iPhone listed didn't come through, so they aren't in these files. Locked notes keep their text to themselves."
+    }
+
+    private var stoppedLine: String {
+        guard let total = notes.progress.total, total > notes.noteCount else { return "You stopped the export early. These files hold the notes that arrived." }
+        return "You stopped the export early, with \(notes.noteCount.formatted()) of \(total.formatted()) notes. These files hold the ones that arrived, newest changes first. Delete and start again for all of them."
     }
 
     private var span: String {

@@ -63,6 +63,74 @@ final class AccessibilityTests: XCTestCase {
         audit(app, "reading, Differentiate Without Color")
     }
 
+    // MARK: Notes
+
+    /// The Notes screens, played as Unbubble Notes Export 2 would: one note per request to
+    /// 127.0.0.1:47822. Home, reading, stopped early and finished, at the default and the
+    /// largest text, and the stop reaching the Shortcut.
+    func testNotesScreens() throws {
+        for textSize in [nil, largest] {
+            let tag = textSize == nil ? "" : " AX5"
+            let home = launch(["-ub-clear", "-ub-notes-added"], textSize: textSize)
+            XCTAssertTrue(home.buttons["Notes"].waitForExistence(timeout: 10))
+            home.buttons["Notes"].tap()
+            XCTAssertTrue(home.buttons["Start notes export"].waitForExistence(timeout: 10))
+            fits(home, "notes home" + tag)
+            audit(home, "notes home" + tag)
+            attach(home, "notes home" + tag)
+
+            let app = launch(["-ub-clear", "-ub-notes-added", "-ub-notes-token", token], textSize: textSize)
+            XCTAssertTrue(app.staticTexts["Opening Shortcuts"].waitForExistence(timeout: 10))
+            let folders = ["Notes", "Work", "Recipes", "Travel"]
+            for i in 0..<24 {
+                let reply = try notesPost("note", ["title": "Note \(i)", "body": "Note \(i)\nSome words for note number \(i).",
+                                                    "folder": folders[i % folders.count], "total": "40",
+                                                    "created": stamp(Date(timeIntervalSinceNow: -Double(i) * 86400 * 9)),
+                                                    "modified": stamp(Date(timeIntervalSinceNow: -Double(i) * 3600))])
+                XCTAssertEqual(reply["ok"] as? Bool, true)
+            }
+            XCTAssertTrue(app.staticTexts["Reading your notes"].waitForExistence(timeout: 10))
+            fits(app, "notes reading" + tag)
+            audit(app, "notes reading" + tag)
+            attach(app, "notes reading" + tag)
+            let stop = app.buttons["Stop and use the 24 that arrived"]
+            for _ in 0..<8 where !stop.isHittable { app.swipeUp() }
+            stop.tap()
+            XCTAssertTrue(app.buttons["Markdown"].waitForExistence(timeout: 10))
+            // The run still going is told to stop at its next note.
+            XCTAssertEqual(try notesPost("note", ["title": "Late", "body": "Late"])["stop"] as? Int, 1)
+            fits(app, "notes finished" + tag)
+            audit(app, "notes finished" + tag)
+            attach(app, "notes finished" + tag)
+            let last = app.buttons["Delete this notes export and start over"]
+            for _ in 0..<12 where !last.isHittable { app.swipeUp() }
+            XCTAssertTrue(last.isHittable, "the end of the notes finished screen is reachable" + tag)
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'You stopped the export early, with 24 of 40 notes'")).firstMatch.exists)
+            audit(app, "notes finished, end" + tag)
+            attach(app, "notes finished end" + tag)
+        }
+    }
+
+    @discardableResult
+    private func notesPost(_ path: String, _ body: [String: String]) throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47822/shortcut/notes/v1/\(path)")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(token, forHTTPHeaderField: "X-Unbubble-Token")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let done = expectation(description: path)
+        var reply: [String: Any] = [:]
+        var failure: Error?
+        URLSession.shared.dataTask(with: request) { data, _, error in
+            failure = error
+            reply = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 30)
+        if let failure { throw failure }
+        return reply
+    }
+
     // MARK: Any width
 
     /// Every screen turned to landscape and back, at the default and largest text:
