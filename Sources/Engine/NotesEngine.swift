@@ -27,7 +27,7 @@ final class NotesEngine {
     static let shortcutName = "Unbubble Notes Export 2"
     /// The iCloud link of the signed "Unbubble Notes Export 2": it opens Apple's Add
     /// Shortcut screen. A hosted .shortcut file only downloads to Files.
-    static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/UNBUBBLE_NOTES_EXPORT_2_LINK")!
+    static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/bd708b3860df4a0495001e88e7ff8bea")!
     /// With no note for this long, the run is taken to have stopped.
     static let quietLimit: TimeInterval = 90
 
