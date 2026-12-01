@@ -345,6 +345,7 @@ private struct FinishedView: View {
             }
             greyMirror
             textimony
+            lect
             if savedFiles > 0, pass?.stoppedEarly == true {
                 QuietButton(title: "Get the rest of the files") { Task { await engine.fetchFiles() } }
             }
@@ -423,6 +424,24 @@ private struct FinishedView: View {
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             SecondaryButton(title: "Get Textimony", tint: Theme.gilt) { Task { await openTextimony() } }
             Text("A separate app from the makers of Unbubble, for custody, divorce and harassment cases.")
+                .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Lect, by the same people (owner, 2026-12-01): turns the messages the reader
+    /// sent into a style prompt for ChatGPT, Claude or Gemini. Says only what Lect
+    /// does; unbubble.my/AI/ios goes to its App Store page once it is live, and to
+    /// the free web app until then. Nothing from this export is sent anywhere.
+    private var lect: some View {
+        OfferCard(accent: Theme.lilac) {
+            SmallLabel(text: "Lect", color: Theme.lilac).accessibilityAddTraits(.isHeader)
+            Text("Make AI write like you.")
+                .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Lect reads only the messages you sent and learns how you actually write: your words, spelling, punctuation, humor and rhythm. It turns them into a style prompt you paste into ChatGPT, Claude or Gemini, so what they write sounds like you, not like AI. Check any draft for how much it sounds like you, or write in your work voice or your home voice.")
+                .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+            SecondaryButton(title: "Get Lect", tint: Theme.lilac) { openURL(ExportEngine.lectLink) }
+            Text("A separate app from the makers of Unbubble. Your first register is free.")
                 .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
     }

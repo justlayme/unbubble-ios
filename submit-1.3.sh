@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Unbubble iOS 1.3 build 20: Apple Notes export (Unbubble Notes Export 2, on 127.0.0.1:47822)
+# Unbubble iOS 1.3 build 21: Apple Notes export (Unbubble Notes Export 2, on 127.0.0.1:47822)
 # beside the Messages export, and the listing for it (dev/listing-1.3.json, made by
 # dev/make-listing-1.3.py: English name "Unbubble: Export Texts & Notes", Notes in every
 # description and What's New). Built from ~/unbubble-ios-notes (branch feat/notes-export-2).
@@ -17,7 +17,7 @@ DRY=0; [[ "${1:-}" == "--dry-run" ]] && DRY=1
 PREPARE=0; [[ "${1:-}" == "--prepare" ]] && PREPARE=1
 [[ "${1:-}" == "--upload" ]] && PREPARE=2
 VERSION=1.3
-BUILD=20
+BUILD=21
 OUT=build/v13-b$BUILD
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 KEY=(--apiKey 43V66WY2W9 --apiIssuer 216cb34c-1d5e-47e5-bef9-a0bf617b1f79)

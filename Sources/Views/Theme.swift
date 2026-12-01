@@ -18,6 +18,8 @@ enum Theme {
     static let action = Font.system(size: 14, weight: .bold, design: .monospaced)
     /// Textimony's own gold, for its card.
     static let gilt = Color(red: 212 / 255, green: 175 / 255, blue: 98 / 255)
+    /// Lect's lilac, for its card (8.9:1 on ground).
+    static let lilac = Color(red: 190 / 255, green: 160 / 255, blue: 255 / 255)
 
     /// UI tests and screenshots turn on Differentiate Without Color's shapes with
     /// `-ub-dwc` (the Simulator has no switch for it). Always off in a release build.

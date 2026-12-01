@@ -57,6 +57,8 @@ final class ExportEngine {
     static let textimonySite = URL(string: "https://textimony.io")!
     /// Redirects to the App Store listing once Textimony is live there, else its homepage.
     static let textimonyLink = URL(string: "https://textimony.io/ios")!
+    /// Lect: App Store page once live, the free web app until then.
+    static let lectLink = URL(string: "https://unbubble.my/AI/ios")!
     /// The iCloud link of the signed "Unbubble Export 5" Shortcut: it opens Apple's
     /// Add Shortcut screen straight away. A hosted .shortcut file only downloads to Files.
     static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/79bb3aad7c0d4dcc9445ef6b76145375")!
