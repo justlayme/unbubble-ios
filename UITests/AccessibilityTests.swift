@@ -58,7 +58,7 @@ final class AccessibilityTests: XCTestCase {
         let app = launch(["-ub-clear", "-ub-added", "-ub-dwc", "-ub-token", token])
         XCTAssertTrue(app.staticTexts["Opening Shortcuts"].waitForExistence(timeout: 10))
         try play(app, messages: 260, finish: false)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History from'")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch.waitForExistence(timeout: 10))
         attach(app, "reading, Differentiate Without Color")
         audit(app, "reading, Differentiate Without Color")
     }
@@ -255,7 +255,7 @@ final class AccessibilityTests: XCTestCase {
         // Reading progress: the count with what it counts, and the history grid summarised.
         let count = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'messages found'")).firstMatch
         XCTAssertTrue(count.exists)
-        let grid = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History from'")).firstMatch
+        let grid = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
         XCTAssertTrue(grid.exists)
         let summary = grid.value as? String ?? ""
         XCTAssertTrue(summary.contains("260 messages"), summary)
@@ -268,7 +268,7 @@ final class AccessibilityTests: XCTestCase {
 
         try post("finalize", [:])
         XCTAssertTrue(app.buttons["CSV"].waitForExistence(timeout: 10))
-        let history = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History from'")).firstMatch
+        let history = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
         XCTAssertTrue((history.value as? String ?? "").contains("busiest month"))
         for title in ["CSV", "PDF", "Add photos and files", "Get The Grey Mirror", "Get Textimony",
                       "Delete this export and start over"] {

@@ -290,6 +290,10 @@ struct HistoryGrid: View {
     }
 
     var body: some View {
+        // One year is a single short row; the element is at least 44 points tall so
+        // VoiceOver and Voice Control can reach it.
+        ZStack(alignment: .top) {
+        Color.clear.frame(height: 44)
         Canvas { context, size in
             let pitch = size.width / CGFloat(Self.perYear + Self.labelCells)
             let square = pitch * 0.74
@@ -317,8 +321,9 @@ struct HistoryGrid: View {
             }
         }
         .aspectRatio(CGFloat(Self.perYear + Self.labelCells) / CGFloat(max(years.count, 1)), contentMode: .fit)
-        .accessibilityElement()
-        .accessibilityLabel("History from \(years.last.map(String.init) ?? "") to \(years.first.map(String.init) ?? "")")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(years.count == 1 ? "History, " + String(years[0]) : "History from \(years.last.map(String.init) ?? "") to \(years.first.map(String.init) ?? "")")
         .accessibilityValue(summary)
     }
 }

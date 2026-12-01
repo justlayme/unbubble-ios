@@ -125,9 +125,14 @@ struct NotesReadingView: View {
             }
         }
         if let fraction = notes.fraction {
-            ProgressView(value: fraction).tint(Theme.signal)
-                .accessibilityLabel(title)
-                .accessibilityValue("\(notes.progress.position.formatted()) of \(notes.progress.total ?? 0) notes sent")
+            ZStack {
+                Color.clear.frame(height: 44)
+                ProgressView(value: fraction).tint(Theme.signal)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue("\(notes.progress.position.formatted()) of \((notes.progress.total ?? 0).formatted()) notes sent")
+            .accessibilityAddTraits(.updatesFrequently)
         }
         if notes.noteCount > 0 {
             HistoryGrid(days: notes.progress.days, noun: ("note", "notes"))
