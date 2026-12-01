@@ -284,8 +284,8 @@ final class ExportEngine {
     }
 
     private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = UIApplication.shared.applicationState == .active
-            && (phase == .opening || phase == .reading)
+        IdleTimer.hold("messages", UIApplication.shared.applicationState == .active
+            && (phase == .opening || phase == .reading))
     }
 
     func sceneChanged(to scene: ScenePhase) {
