@@ -6,7 +6,19 @@ import Network
 /// never leave the phone. It answers on 127.0.0.1 only, and every request must
 /// carry the token this app handed the Shortcut for the current export.
 final class LocalReceiver: @unchecked Sendable {
+    /// Messages. Notes listen on their own port (NotesEngine.port), so the two
+    /// exports never share a token or a request.
     static let port: UInt16 = 47821
+
+    let port: UInt16
+    /// The largest request body that is not a file. A batch of 500 messages is well
+    /// under 32 MB; forty long notes can be more, so Notes allow more.
+    let maxBody: Int
+
+    init(port: UInt16 = LocalReceiver.port, maxBody: Int = 32 << 20) {
+        self.port = port
+        self.maxBody = maxBody
+    }
 
     struct Request: Sendable {
         let path: String
@@ -56,7 +68,7 @@ final class LocalReceiver: @unchecked Sendable {
         guard listener == nil else { return }
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         guard let created = try? NWListener(using: parameters) else { return }
         created.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         created.stateUpdateHandler = { [weak self, weak created] state in
@@ -75,7 +87,7 @@ final class LocalReceiver: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        read(connection, Incoming(receiver: self))
+        read(connection, Incoming(receiver: self, maxBody: maxBody))
     }
 
     private func read(_ connection: NWConnection, _ incoming: Incoming) {
@@ -110,7 +122,11 @@ final class LocalReceiver: @unchecked Sendable {
     /// long video never sits in memory.
     private final class Incoming {
         private weak var receiver: LocalReceiver?
-        init(receiver: LocalReceiver) { self.receiver = receiver }
+        private let maxBody: Int
+        init(receiver: LocalReceiver, maxBody: Int) {
+            self.receiver = receiver
+            self.maxBody = maxBody
+        }
 
         private var buffer = Data()
         private var path: String?
@@ -126,10 +142,9 @@ final class LocalReceiver: @unchecked Sendable {
         private var complete = false
         private(set) var isBroken = false
 
-        /// A batch of 500 messages is well under this; anything bigger isn't the
-        /// Shortcut and is dropped before it can fill memory. Files go to disk.
+        /// Anything bigger than the receiver's `maxBody` isn't the Shortcut and is
+        /// dropped before it can fill memory. Files go to disk.
         static let maxHead = 64 << 10
-        static let maxBody = 32 << 20
         static let maxFile = 4 << 30
         private var received = 0
 
@@ -148,7 +163,7 @@ final class LocalReceiver: @unchecked Sendable {
         func add(_ data: Data) {
             received += data.count
             guard !isBroken else { return }
-            if received > (sink == nil ? Self.maxHead + Self.maxBody : Self.maxHead + Self.maxFile) {
+            if received > (sink == nil ? Self.maxHead + maxBody : Self.maxHead + Self.maxFile) {
                 isBroken = true
                 return
             }
@@ -178,7 +193,7 @@ final class LocalReceiver: @unchecked Sendable {
                 if pair.count == 2 { headers[pair[0].lowercased()] = pair[1] }
             }
             left = max(0, Int(headers["content-length"] ?? "") ?? 0)
-            if !parts[1].hasSuffix("/file"), left > Self.maxBody { isBroken = true; return }
+            if !parts[1].hasSuffix("/file"), left > maxBody { isBroken = true; return }
             chunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
             wantsContinue = headers["expect"]?.lowercased().contains("100-continue") == true
             buffer = Data(buffer[end.upperBound...])

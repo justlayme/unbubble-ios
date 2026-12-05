@@ -242,7 +242,8 @@ struct HistoryGrid: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
     private var shapes: Bool { withoutColor || Theme.testsShapes }
 
-    init(days: [String: Int], reached: Date? = nil) {
+    /// What the squares count, for VoiceOver: messages, or notes made.
+    init(days: [String: Int], reached: Date? = nil, noun: (one: String, many: String) = ("message", "messages")) {
         var counts: [Int: [Int]] = [:]
         var months: [DateComponents: Int] = [:]
         for (day, count) in days {
@@ -251,7 +252,7 @@ struct HistoryGrid: View {
             counts[parts[0], default: Array(repeating: 0, count: Self.perYear)][Self.cell(month: parts[1], day: parts[2])] += count
             months[DateComponents(year: parts[0], month: parts[1]), default: 0] += count
         }
-        self.summary = Self.summary(months: months, reached: reached)
+        self.summary = Self.summary(months: months, reached: reached, noun: noun)
         let place = reached.map { date -> (year: Int, cell: Int) in
             let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
             return (parts.year ?? 0, Self.cell(month: parts.month ?? 1, day: parts.day ?? 1))
@@ -265,7 +266,7 @@ struct HistoryGrid: View {
         self.place = place
     }
 
-    private static func summary(months: [DateComponents: Int], reached: Date?) -> String {
+    private static func summary(months: [DateComponents: Int], reached: Date?, noun: (one: String, many: String)) -> String {
         func name(_ month: DateComponents) -> String {
             Calendar.current.date(from: month).map { $0.formatted(.dateTime.month(.wide).year()) } ?? ""
         }
@@ -275,9 +276,9 @@ struct HistoryGrid: View {
            let last = months.keys.compactMap({ Calendar.current.date(from: $0) }).max() {
             let total = months.values.reduce(0, +)
             let span = (Calendar.current.dateComponents([.month], from: first, to: last).month ?? 0) + 1
-            lines.append("\(total.formatted()) \(total == 1 ? "message" : "messages")")
+            lines.append("\(total.formatted()) \(total == 1 ? noun.one : noun.many)")
             lines.append("busiest month \(name(busiest.key)), \(busiest.value.formatted())")
-            lines.append("messages in \(months.count.formatted()) of \(span.formatted()) months")
+            lines.append("\(noun.many) in \(months.count.formatted()) of \(span.formatted()) months")
         }
         if let reached { lines.append("read back to \(reached.formatted(.dateTime.month(.wide).year()))") }
         return lines.joined(separator: "; ")

@@ -503,19 +503,19 @@ private struct FinishedView: View {
 }
 
 /// A footnote-sized button's text, with the 44-point tap target it needs.
-private struct FootnoteLabel: View {
+struct FootnoteLabel: View {
     let text: String
     var body: some View {
         Text(text).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
-private struct ExportFile: Identifiable {
+struct ExportFile: Identifiable {
     let url: URL
     var id: URL { url }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
     var completed: () -> Void = {}
     func makeUIViewController(context: Context) -> UIActivityViewController {

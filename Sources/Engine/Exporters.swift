@@ -9,7 +9,7 @@ enum Exporter {
 
     /// A fixed machine format. Without the POSIX locale a Buddhist or Japanese
     /// calendar prints another year, and iOS's 12/24-hour setting can change it.
-    private static func fixed(_ format: String) -> DateFormatter {
+    static func fixed(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -26,7 +26,7 @@ enum Exporter {
     }
 
     /// Created empty with complete-unless-open protection, which the writers keep.
-    private static func destination(_ name: String, _ suffix: String) -> URL {
+    static func destination(_ name: String, _ suffix: String) -> URL {
         let url = URL.temporaryDirectory.appending(path: "\(name).\(suffix)")
         try? FileManager.default.removeItem(at: url)
         FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
@@ -77,7 +77,7 @@ enum Exporter {
 
     /// Quoted per RFC 4180. A cell a spreadsheet would run as a formula starts
     /// with an apostrophe, so a message can never execute when the file opens.
-    private static func cell(_ value: String) -> String {
+    static func cell(_ value: String) -> String {
         var value = value
         if let first = value.first, "=+-@\t\r".contains(first) { value = "'" + value }
         return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
@@ -114,10 +114,10 @@ enum Exporter {
 
     // MARK: PDF
 
-    private static let page = CGRect(x: 0, y: 0, width: 612, height: 792)
-    private static let margin: CGFloat = 54
-    private static let bodyFont = UIFont.systemFont(ofSize: 10.5)
-    private static let metaFont = UIFont.systemFont(ofSize: 8.5, weight: .semibold)
+    static let page = CGRect(x: 0, y: 0, width: 612, height: 792)
+    static let margin: CGFloat = 54
+    static let bodyFont = UIFont.systemFont(ofSize: 10.5)
+    static let metaFont = UIFont.systemFont(ofSize: 8.5, weight: .semibold)
     private static let dayFont = UIFont.systemFont(ofSize: 11, weight: .bold)
     private static let pictureBox: CGFloat = 230
     private static let pictureGap: CGFloat = 6
@@ -315,7 +315,7 @@ enum Exporter {
     }
 
     /// Readable only while the phone is unlocked or the file is open.
-    private static func protect(_ url: URL) {
+    static func protect(_ url: URL) {
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
     }
 
@@ -382,7 +382,7 @@ enum Exporter {
     }
 
     /// The logo in ink for a white page, its one cyan square kept.
-    private static func mark(at origin: CGPoint, pitch: CGFloat) {
+    static func mark(at origin: CGPoint, pitch: CGFloat) {
         UIColor(white: 0, alpha: 0.5).setFill()
         UIRectFill(CGRect(x: origin.x + Logo.seam * pitch, y: origin.y, width: max(0.5, pitch * 0.11), height: Logo.height * pitch))
         let square = pitch * Logo.square
