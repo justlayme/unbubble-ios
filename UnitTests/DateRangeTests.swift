@@ -17,10 +17,12 @@ final class DateRangeTests: XCTestCase {
         let cut = record.within(from: Date(timeIntervalSince1970: base + day * 2 - 5), to: Date(timeIntervalSince1970: base + day + 7), calendar: calendar)
         XCTAssertEqual(cut.messages.map(\.time), [times[1], times[2]])
         XCTAssertEqual(cut.attachments[1]?.first?.file, "f.jpg")
-        XCTAssertEqual(cut.unread, 0)
+        XCTAssertEqual(cut.unread, 3, "what the read could not get may belong to these dates")
+        XCTAssertEqual(cut.part?.total, 5)
 
         let all = record.within(from: Date(timeIntervalSince1970: base), to: Date(timeIntervalSince1970: base + day * 3), calendar: calendar)
         XCTAssertEqual(all.messages.count, 5)
         XCTAssertEqual(all.unread, 3)
+        XCTAssertNil(all.part)
     }
 }

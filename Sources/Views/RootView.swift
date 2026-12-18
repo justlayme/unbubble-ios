@@ -19,6 +19,10 @@ struct RootView: View {
     }
 
     private var errorLine: String? { source == .messages ? engine.errorLine : notes.errorLine }
+    /// The file being made, from either export.
+    private var maker: FileMaker? { [engine.maker, notes.maker].first { $0.isBusy || $0.failure != nil || $0.ready != nil } }
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         ZStack {
@@ -27,6 +31,13 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if showsPicker {
                         SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue }))
+                            // Clear of the window buttons, when an iPad shows the app in a small window.
+                            .containerCornerOffset(.leading, sizeToFit: true)
+                    }
+                    if let line = errorLine {
+                        Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("error-line")
                     }
                     switch source {
                     case .messages:
@@ -42,26 +53,25 @@ struct RootView: View {
                         case .finished: NotesFinishedView()
                         }
                     }
-                    if let line = errorLine {
-                        Text(line).font(.footnote).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
-                // One readable column at any width: an iPhone in either orientation,
-                // an iPad at full, half or a third of the screen, a resized window.
-                .frame(maxWidth: 600, alignment: .leading)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity)
+                .modifier(Column())
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
         .foregroundStyle(Theme.ink)
+        .shares(engine.maker)
+        .shares(notes.maker)
         // VoiceOver: a new screen (home, reading, finished) moves focus to its top,
         // and a line that appears in orange is read out as it appears.
         .onChange(of: screen) { _, _ in AccessibilityNotification.ScreenChanged(nil).post() }
         .onChange(of: errorLine) { _, line in
             if let line { AccessibilityNotification.Announcement(line).post() }
+        }
+        .onChange(of: engine.question?.id) { _, id in
+            if id != nil, let match = engine.question {
+                AccessibilityNotification.Announcement("Is \(match.name) also \(engine.chatName)?").post()
+            }
         }
         // An export that starts or comes back shows itself.
         .onChange(of: notes.phase) { _, phase in
@@ -72,6 +82,30 @@ struct RootView: View {
         }
     }
 
+    /// What stays at the foot of the screen: a file being made, or the way to start. At the
+    /// accessibility text sizes the start is on the page instead: it would cover it.
+    @ViewBuilder private var bar: some View {
+        if let maker {
+            pinned { FileBar(maker: maker) }
+        } else if textSize.pinsStart {
+            switch source {
+            case .messages where engine.phase == .idle && canExportOnThisIOS:
+                pinned { StartBar(title: "Start export", isFirst: engine.opensPageFirst, showsNotice: height != .compact) { Task { await engine.start() } } }
+            case .notes where notes.phase == .idle:
+                pinned { StartBar(title: "Start notes export", isFirst: notes.opensPageFirst, setting: notes.setting, showsNotice: height != .compact) { Task { await notes.start() } } }
+            default: EmptyView()
+            }
+        }
+    }
+
+    private func pinned(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            Seam()
+            content().modifier(Column())
+        }
+        .background(Theme.ground)
+    }
+
     private var screen: Int {
         let phase: Int = switch source {
         case .messages:
@@ -80,6 +114,18 @@ struct RootView: View {
             switch notes.phase { case .idle: 0; case .opening, .reading, .paused: 1; case .finished: 2 }
         }
         return phase + (source == .notes ? 10 : 0)
+    }
+}
+
+/// One readable column at any width: an iPhone in either orientation, an iPad at full, half
+/// or a third of the screen, a resized window.
+private struct Column: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -117,9 +163,11 @@ var canExportOnThisIOS: Bool { ProcessInfo.processInfo.operatingSystemVersion.ma
 
 private struct HomeView: View {
     @Environment(ExportEngine.self) private var engine
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        PixelMark(alive: true).frame(height: 208).frame(maxWidth: .infinity).padding(.top, 6)
+        PixelMark(alive: true).frame(height: 132).frame(maxWidth: .infinity).padding(.top, 6)
         Text("Get your messages out of their bubbles.")
             .modifier(ScaledFont(38, weight: .semibold, relativeTo: .largeTitle)).tracking(-0.7)
             .fixedSize(horizontal: false, vertical: true)
@@ -147,38 +195,38 @@ private struct HomeView: View {
     }
 
     @ViewBuilder private var steps: some View {
+        if !textSize.pinsStart {
+            StartBar(title: "Start export", isFirst: engine.opensPageFirst) { Task { await engine.start() } }
+        }
         VStack(spacing: 0) {
             Seam()
-            step("01", "Add the Shortcut", "Apple only lets Shortcuts read Messages. Tap Start export: Shortcuts opens. Tap the blue Add Shortcut button at the bottom, then tap ◀ Unbubble at the top left to come back. You only do this once.", done: engine.shortcutAdded)
+            StepRow(number: "01", title: "Add the Shortcut",
+                    detail: "Apple only lets Shortcuts read Messages. The first time, Start export opens Apple's page for it: tap Add Shortcut, then ◀\u{00A0}Unbubble at the top left to come back. You only do this once.",
+                    done: engine.shortcutAdded)
             Seam()
-            step("02", "Pick a conversation", "Back in Unbubble, the export carries on and Shortcuts asks which chat: choose a one-to-one conversation. Tap Always Allow whenever iPhone asks, never Don't Allow.", done: false)
+            StepRow(number: "02", title: "Pick a conversation",
+                    detail: "Shortcuts asks which chat: choose a one-to-one conversation. Tap Always Allow whenever iPhone asks, never Don't Allow.")
             Seam()
-            step("03", "Keep this screen open", "Unlocked and plugged in while Unbubble reads. Shortcuts may flash up now and then and brings you back.", done: false)
+            StepRow(number: "03", title: "Keep this screen open",
+                    detail: "Unlocked and plugged in while Unbubble reads. Shortcuts may flash up now and then and brings you back.")
             Seam()
         }
-        LoopbackNotice()
-        PrimaryButton(title: "Start export") { Task { await engine.start() } }
-        if engine.shortcutAdded {
-            QuietButton(title: "Add the Shortcut again") { Task { await engine.addShortcut() } }
+        if height == .compact, textSize.pinsStart { LoopbackNotice() }
+        if !engine.opensPageFirst {
+            AddAgainButton(title: "Add the Shortcut again", shortcut: ExportEngine.shortcutName) { Task { await engine.addShortcut() } }
         }
+        HelpLinks()
     }
+}
 
-    @ScaledMetric(relativeTo: .caption2) private var numberWidth: CGFloat = 22
-
-    private func step(_ number: String, _ title: String, _ detail: String, done: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            // A step that is done says OK in place of its number, not only in a colour.
-            Text(done ? "OK" : number).labelFont().foregroundStyle(done ? Theme.signal : Theme.dim)
-                .fixedSize().frame(minWidth: numberWidth, alignment: .leading)
-                .accessibilityLabel(done ? "Done" : "Step \(Int(number) ?? 0)")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
+/// Where to read more. Opened in Safari: Unbubble itself makes no internet connection.
+struct HelpLinks: View {
+    var body: some View {
+        HStack(spacing: 24) {
+            Link(destination: URL(string: "https://thegreymirror.com/grey-mirror/unbubble")!) { FootnoteLabel(text: "Help") }
+            Link(destination: URL(string: "https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md")!) { FootnoteLabel(text: "Privacy") }
         }
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
+        .font(.footnote).foregroundStyle(Theme.soft)
     }
 }
 
@@ -206,42 +254,42 @@ private struct ReadingView: View {
         if let pass {
             ProgressView(value: Double(pass.index), total: Double(max(pass.windows.count, 1))).tint(Theme.signal)
                 .accessibilityLabel(title)
-            figures {
-                figure("Stretches left", max(pass.windows.count - pass.index, 0).formatted())
-                figure("Saved so far", pass.bytes.formatted(.byteCount(style: .file)))
-            }
+            Figures(items: [("Stretches left", max(pass.windows.count - pass.index, 0).formatted()),
+                            ("Saved so far", pass.bytes.formatted(.byteCount(style: .file)))])
         } else if count > 0 {
             HistoryGrid(days: engine.progress.days, reached: engine.reachedBack)
             VStack(alignment: .leading, spacing: 10) {
-                figures {
-                    figure("You", engine.mine.formatted())
-                    figure(engine.progress.chat.isEmpty ? "Them" : engine.progress.chat, engine.theirs.formatted())
-                }
+                Figures(items: [("You", engine.mine.formatted()),
+                                (engine.progress.chat.isEmpty ? "Them" : engine.progress.chat, engine.theirs.formatted())])
                 SplitBar(mine: engine.mine, theirs: engine.theirs)
             }
         }
+        if pass == nil {
+            if let match = engine.question { SamePersonCard(match: match) } else if let quiet = engine.quietBefore { WholeChatCard(quiet: quiet) }
+        }
         Text(detail).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+        if let since = engine.waitingSince { WaitingHint(since: since) }
         // iPhone asks to allow 127.0.0.1 while the run is opening.
         if engine.phase == .opening { LoopbackNotice() }
         if engine.phase == .paused {
-            PrimaryButton(title: "Resume in Shortcuts") { Task { await engine.resume() } }
+            PrimaryButton(title: hasStarted ? "Resume in Shortcuts" : "Start the run again") { Task { await engine.resume() } }
         }
         if pass != nil {
             QuietButton(title: "Stop and keep these") { engine.stopFiles() }
         } else {
             if engine.hasExport {
                 QuietButton(title: "Finish with these \(engine.messageCount.formatted())") { engine.finishNow() }
+            } else if engine.phase == .paused {
+                AddAgainButton(title: "Add the Shortcut again", shortcut: ExportEngine.shortcutName) { Task { await engine.addShortcut() } }
             }
-            if engine.phase == .opening {
-                QuietButton(title: "Add the Shortcut again") { Task { await engine.addShortcut() } }
-            }
-            // A 44-point tap target around the small text, for touch and Switch Control.
-            Button { engine.clear() } label: { FootnoteLabel(text: "Cancel and delete") }.font(.footnote).foregroundStyle(Theme.dim)
+            DeleteButton(title: engine.hasExport ? "Cancel and delete" : "Cancel",
+                         what: engine.hasExport ? engine.countText : nil) { engine.clear() }
         }
     }
 
     private var pass: FilePass? { engine.isFetchingFiles ? engine.progress.files : nil }
-    private var count: Int { pass?.saved ?? engine.messageCount }
+    private var count: Int { pass == nil ? engine.messageCount : engine.savedFiles }
+    private var hasStarted: Bool { engine.hasExport || pass != nil }
 
     private var title: String {
         switch engine.phase {
@@ -263,42 +311,22 @@ private struct ReadingView: View {
     private var detail: String {
         switch engine.phase {
         case .opening: pass == nil ? "Tap Always Allow whenever iPhone asks, then pick the conversation." : "Tap Always Allow whenever iPhone asks."
-        case .paused: "Nothing is lost. Everything so far is saved on this iPhone. Resume to carry on from there, or finish with what you have."
-        default: "Keep this screen open, unlocked and plugged in. Shortcuts may flash up now and then, then brings you back. Your messages stay on this iPhone."
+        case .paused: !hasStarted ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
+            : pass != nil ? "Nothing is lost. Every file so far is saved on this iPhone. Resume to carry on from there, or keep what you have."
+            : "Nothing is lost. Everything so far is saved on this iPhone. Resume to carry on from there, or finish with what you have."
+        default: (engine.progress.stopMs == nil ? "" : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
+            + "Keep this screen open, unlocked and plugged in: Unbubble finishes by itself. Shortcuts may flash up now and then, then brings you back. Your messages stay on this iPhone."
         }
     }
 
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    /// Side by side, or one above the other at the accessibility text sizes.
-    private func figures(@ViewBuilder _ content: () -> some View) -> some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout())
-        return layout(content)
-    }
-
-    private func figure(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            SmallLabel(text: label)
-            Text(value).font(.system(.title3, design: .monospaced).weight(.medium))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 private struct FinishedView: View {
     @Environment(ExportEngine.self) private var engine
-    @State private var file: ExportFile?
-    @State private var working: Double?
-    @State private var failure: String?
-    /// The option being made, which names its progress bar for VoiceOver.
-    @State private var making = ""
     /// The reader's own date range (review, 2026-11-11: "declare the start and end date").
-    @State private var someDates = false
-    @State private var fromDate = Date()
-    @State private var toDate = Date()
+    /// The PDF was asked for before the chat's photos were.
+    @State private var asksAboutPhotos = false
     @Environment(\.openURL) private var openURL
-    @Environment(\.requestReview) private var requestReview
     /// The Grey Mirror answers its greymirror:// scheme (listed in LSApplicationQueriesSchemes).
     private var greyMirrorInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "greymirror://")!) }
 
@@ -318,7 +346,7 @@ private struct FinishedView: View {
                 .accessibilityElement(children: .combine)
             }
             HistoryGrid(days: engine.progress.days)
-            if oneSided != nil { oneSidedWarning() }
+            checks
             if let oldest = engine.progress.oldest, let newest = engine.progress.newest,
                !Calendar.current.isDate(Date(timeIntervalSince1970: oldest), inSameDayAs: Date(timeIntervalSince1970: newest)) {
                 dateRange(oldest: Date(timeIntervalSince1970: oldest), newest: Date(timeIntervalSince1970: newest))
@@ -328,54 +356,86 @@ private struct FinishedView: View {
                 // CSV leads (owner, 2026-11-11): it is the file The Grey Mirror
                 // reads best, so the export a reader is most likely to bring
                 // there is the first thing offered.
-                option(.table, "CSV", "Exporting texts for The Grey Mirror? Use CSV. A spreadsheet with a timestamp, sender and direction for every message.",
-                       tag: "Best for The Grey Mirror") { export(.csv) }
+                OptionRow(glyph: .table, title: "CSV", detail: "Exporting texts for The Grey Mirror? Use CSV. A spreadsheet with a timestamp, sender and direction for every message.",
+                          tag: "Best for The Grey Mirror") { export(.csv) }
                 Seam()
-                option(.page, "PDF", "A printable record: dates, times, senders, numbered messages and pages, and a fingerprint of its contents.") { export(.pdf) }
+                OptionRow(glyph: .page, title: "PDF", detail: "A printable record: dates, times, senders, numbered messages and pages, and a fingerprint anyone can check."
+                          + (savedFiles == 0 && engine.attachmentsShown > 0 ? " Its photos come with it once you add them below." : "")) {
+                    if savedFiles == 0, engine.attachmentsShown > 0, engine.filesNote == nil { asksAboutPhotos = true } else { export(.pdf) }
+                }
+                .confirmationDialog("Add the photos first?", isPresented: $asksAboutPhotos, titleVisibility: .visible) {
+                    Button("Add photos and files first") { fetchFiles() }
+                    Button("Make the PDF without them") { export(.pdf) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This chat shows about \(engine.attachmentsShown.formatted()) photos and files. Unbubble can go back for them now, and the PDF then shows the photos in place.")
+                }
                 Seam()
                 if savedFiles > 0 {
-                    option(.folder, "CSV with attachments", "A .zip of the spreadsheet and a folder of \(savedFiles.formatted()) photos and files. The PDF shows the photos too.") { export(.bundle) }
+                    OptionRow(glyph: .folder, title: "CSV with attachments",
+                              detail: "A .zip of the spreadsheet and a folder of \(engine.someDates ? "the photos and files from these days" : savedFiles == 1 ? "1 photo or file" : "\(savedFiles.formatted()) photos and files"). The PDF shows the photos too.") { export(.bundle) }
                     Seam()
                 } else {
-                    option(.photo, "Add photos and files", "Goes back through this conversation for its photos, videos and files. They stay on this iPhone until you export them.") {
-                        Task { await engine.fetchFiles() }
-                    }
+                    OptionRow(glyph: .photo, title: "Add photos and files",
+                              detail: (engine.attachmentsShown > 0 ? "This chat shows about \(engine.attachmentsShown.formatted()). " : "")
+                              + "Goes back through this conversation for its photos, videos and files. They stay on this iPhone until you export them.") { fetchFiles() }
                     Seam()
+                }
+            }
+            .disabled(engine.maker.isBusy)
+            if let line = engine.filesNote { Note(line) }
+            if engine.hasFilesMissing {
+                Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - savedFiles).formatted()) more are marked in the messages: not looked for yet, no longer on this iPhone, or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
+            }
+            if let pass {
+                if pass.skipped > 0 {
+                    Note(pass.skipped == 1 ? "1 photo or file could not be copied: iPhone stopped on it each time."
+                         : "\(pass.skipped.formatted()) photos or files could not be copied: iPhone stopped on them each time.")
+                }
+                if pass.stoppedEarly || engine.hasFilesMissing || pass.skipped > 0 {
+                    QuietButton(title: pass.stoppedEarly ? "Get the rest of the files" : "Look for photos and files again") { fetchFiles() }
                 }
             }
             greyMirror
             textimony
             lect
-            if savedFiles > 0, pass?.stoppedEarly == true {
-                QuietButton(title: "Get the rest of the files") { Task { await engine.fetchFiles() } }
+            if let name = engine.pickedName {
+                QuietButton(title: "You are \(name). Change") { engine.pickReader(nil) }
             }
-            if engine.unknown > 0 {
-                note("\(engine.unknown.formatted()) messages keep the name iPhone gave them, marked Unknown in the spreadsheet.")
+            if engine.unknown > 0, engine.whoToAsk.isEmpty {
+                Note("\(engine.unknown.formatted()) messages keep the name iPhone gave them, marked Unknown in the spreadsheet.")
             }
-            if let working {
-                ProgressView(value: working).tint(Theme.signal)
-                    .accessibilityLabel(making)
+            MissingNote(progress: engine.progress)
+            if let read = engine.progress.readAt {
+                Note("Read from this iPhone on \(Date(timeIntervalSince1970: read).formatted(date: .abbreviated, time: .shortened)).")
             }
-            if let failure {
-                Text(failure).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    .onAppear { AccessibilityNotification.Announcement(failure).post() }
-            }
-
-            Button { engine.clear() } label: { FootnoteLabel(text: "Delete this export and start over") }.font(.footnote).foregroundStyle(Theme.dim)
-                .sheet(item: $file) { item in
-                    // A file saved or sent is the export doing its job.
-                    ShareSheet(url: item.url) {
-                        ReviewAsk.once("ub.shareReviewVersion", after: 1) { requestReview() }
-                    }
-                }
+            DeleteButton(title: "Delete this export and start over", what: engine.countText) { engine.clear() }
         } else {
             Text("No messages came through").font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Shortcuts didn't hand over anything from this conversation. Check that you tapped Always Allow, and that Messages on this iPhone shows the conversation, then try again.")
+            Text(engine.progress.read > 0
+                 ? "iPhone handed over \(engine.progress.read.formatted()) messages, and none of them were filed under \(engine.chatName). Start again and pick the chat from Recent chats, or type its name exactly as Messages shows it."
+                 : "Shortcuts didn't hand over anything from this conversation. Check that you tapped Always Allow, and that Messages on this iPhone shows the conversation, then try again.")
                 .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+            if !engine.lookalikes.isEmpty { LookalikesCard() }
+            if let edge = engine.historyEdge { HistoryEdgeCard(edge: edge) }
             PrimaryButton(title: "Start again") { engine.clear() }
         }
+    }
+
+    /// What the reader should settle or know before making a file, the surest first.
+    @ViewBuilder private var checks: some View {
+        if engine.progress.isCut || engine.progress.againMs != nil { UnfinishedCard() }
+        if let match = engine.question {
+            SamePersonCard(match: match)
+        } else if !engine.whoToAsk.isEmpty {
+            WhoIsYouCard()
+        } else if let oneSided = engine.oneSided {
+            OneSidedCard(oneSided: oneSided)
+        }
+        if !engine.lookalikes.isEmpty { LookalikesCard() }
+        if let edge = engine.historyEdge { HistoryEdgeCard(edge: edge) }
     }
 
     /// The Grey Mirror, by the same people, for the question an export usually
@@ -404,7 +464,8 @@ private struct FinishedView: View {
             } else {
                 PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
             }
-            Text("A separate app from the makers of Unbubble, with a free preview. This export stays on your iPhone.")
+            Text("A separate app from the makers of Unbubble, with a free preview. "
+                 + (greyMirrorInstalled ? "You choose where the file goes, and The Grey Mirror reads it on its servers." : "This export stays on your iPhone."))
                 .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -422,8 +483,8 @@ private struct FinishedView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("Textimony brings your messages in straight from your iPhone, just like Unbubble, then finds the ones that matter most to your case: every message ranked by its impact and numbered as an exhibit, ready for your lawyer.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-            SecondaryButton(title: "Get Textimony", tint: Theme.gilt) { Task { await openTextimony() } }
-            Text("A separate app from the makers of Unbubble, for custody, divorce and harassment cases.")
+            SecondaryButton(title: "Open Textimony", tint: Theme.gilt) { openURL(ExportEngine.textimonyLink) }
+            Text("From the makers of Unbubble, for custody, divorce and harassment cases.")
                 .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -446,13 +507,6 @@ private struct FinishedView: View {
         }
     }
 
-    /// textimony.io/ios sends iPhones to the App Store page once Textimony is on the
-    /// store, and to its website until then. Opened in Safari: Unbubble itself makes
-    /// no internet connection (see LoopbackNotice).
-    private func openTextimony() async {
-        openURL(ExportEngine.textimonyLink)
-    }
-
     private func span(from oldest: TimeInterval, to newest: TimeInterval) -> String {
         let first = Date(timeIntervalSince1970: oldest), last = Date(timeIntervalSince1970: newest)
         let unit = engine.messageCount == 1 ? "message" : "messages"
@@ -460,126 +514,51 @@ private struct FinishedView: View {
         return Calendar.current.isDate(first, inSameDayAs: last) ? "\(unit), \(day(first))" : "\(unit), \(day(first)) to \(day(last))"
     }
 
-    private var oneSided: OneSidedExport? {
-        OneSidedExport(mine: engine.mine, theirs: engine.theirs, unknown: engine.unknown)
-    }
-
     private var pass: FilePass? { engine.progress.files }
-    private var savedFiles: Int { pass?.saved ?? 0 }
-
-    private enum Format { case pdf, csv, bundle }
+    private var savedFiles: Int { engine.savedFiles }
 
     /// Export everything (the default), or only the days the reader picks.
     private func dateRange(oldest: Date, newest: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: $someDates.animation()) {
+        @Bindable var engine = engine
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $engine.someDates.animation()) {
                 Text("Only export some dates").font(.headline).foregroundStyle(Theme.ink)
             }
             .tint(Theme.signal)
-            .onChange(of: someDates) { _, on in
-                if on { fromDate = oldest; toDate = newest }
+            .onChange(of: engine.someDates) { _, on in
+                if on { engine.fromDate = oldest; engine.toDate = newest }
             }
-            if someDates {
-                DatePicker("From", selection: $fromDate, in: oldest...newest, displayedComponents: .date)
+            if engine.someDates {
+                DatePicker("From", selection: $engine.fromDate, in: oldest...newest, displayedComponents: .date)
                     .foregroundStyle(Theme.ink)
-                DatePicker("To", selection: $toDate, in: oldest...newest, displayedComponents: .date)
+                DatePicker("To", selection: $engine.toDate, in: oldest...newest, displayedComponents: .date)
                     .foregroundStyle(Theme.ink)
-                note("Every file below holds only the messages from these days.")
+                Note("Every file below holds only the messages from these days.")
             }
         }
-        .disabled(working != nil)
     }
 
-    private func oneSidedWarning() -> some View {
-        OfferCard(accent: .orange) {
-            SmallLabel(text: "Check before you export", color: .orange).accessibilityAddTraits(.isHeader)
-            Text(OneSidedExport.message)
-                .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            SecondaryButton(title: "Start again", tint: .orange) { engine.clear() }
-        }
-        .accessibilityElement(children: .contain)
+    private func fetchFiles() {
+        let days = engine.someDates ? ExportRecord.days(from: engine.fromDate, to: engine.toDate) : nil
+        Task { await engine.fetchFiles(within: days.map { $0.lowerBound...$0.upperBound }) }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func option(_ glyph: PixelGlyph.Shape, _ title: String, _ detail: String, tag: String? = nil,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 16) {
-                PixelGlyph(shape: glyph).frame(width: 27).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    if let tag { SmallLabel(text: tag, color: Theme.signal) }
-                    Text(title).font(.headline).foregroundStyle(Theme.ink)
-                    Text(detail).font(.footnote).foregroundStyle(Theme.soft).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                PixelGlyph(shape: .arrow, color: tag == nil ? Theme.dim : Theme.signal).frame(width: 14).padding(.top, 4)
-            }
-            .padding(.vertical, 16)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .disabled(working != nil)
-        // Named by its visible title, for VoiceOver and for "Tap CSV" in Voice Control;
-        // the tag and the description follow it.
-        .accessibilityLabel(title)
-        .accessibilityValue(tag ?? "")
-        .accessibilityHint(detail)
-    }
+    private enum Format { case pdf, csv, bundle }
 
     private func export(_ format: Format) {
-        making = switch format { case .csv: "CSV"; case .pdf: "PDF"; case .bundle: "CSV with attachments" }
-        working = 0
-        failure = nil
-        Task {
-            do {
-                var record = try await engine.record()
-                if someDates { record = record.within(from: fromDate, to: toDate) }
-                let url: URL = try await Task.detached(priority: .userInitiated) {
-                    switch format {
-                    case .csv: return try Exporter.csv(record)
-                    case .bundle: return try Exporter.bundle(record)
-                    case .pdf: return try Exporter.pdf(record) { value in
-                        Task { @MainActor in working = value }
-                    }
-                    }
-                }.value
-                working = nil
-                file = ExportFile(url: url)
-            } catch {
-                working = nil
-                failure = "Couldn't make the file: \(error.localizedDescription)"
+        let title = switch format { case .csv: "CSV"; case .pdf: "PDF"; case .bundle: "CSV with attachments" }
+        let dates = engine.someDates ? (from: engine.fromDate, to: engine.toDate) : nil
+        let engine = engine
+        engine.maker.make(title) { report in
+            var record = try await engine.record()
+            if let dates { record = record.within(from: dates.from, to: dates.to) }
+            return switch format {
+            case .csv: try Exporter.csv(record)
+            case .bundle: try Exporter.bundle(record)
+            case .pdf: try Exporter.pdf(record, progress: report)
             }
         }
     }
-}
-
-/// A footnote-sized button's text, with the 44-point tap target it needs.
-struct FootnoteLabel: View {
-    let text: String
-    var body: some View {
-        Text(text).frame(minHeight: 44).contentShape(Rectangle())
-    }
-}
-
-struct ExportFile: Identifiable {
-    let url: URL
-    var id: URL { url }
-}
-
-struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
-    var completed: () -> Void = {}
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, done, _, _ in if done { completed() } }
-        return controller
-    }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// Who sent how much, as two lengths of one bar. The sentence above it says the numbers,

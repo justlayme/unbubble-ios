@@ -6,6 +6,11 @@ import CryptoKit
 enum NotesExporter {
     static let noText = "[No text]"
 
+    enum Failure: LocalizedError {
+        case noFolder
+        var errorDescription: String? { "Choose at least one folder first." }
+    }
+
     static func base(_ record: NotesRecord) -> String {
         let day = Exporter.fixed("yyyy-MM-dd")
         guard let first = record.firstCreated, let last = record.lastCreated else {
@@ -18,24 +23,32 @@ enum NotesExporter {
 
     /// One row per note, in folder order.
     static func csv(_ record: NotesRecord) throws -> URL {
-        let url = Exporter.destination(base(record), "csv")
-        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]), attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let url = Exporter.destination(base(record), "csv", in: TemporaryFiles.notes)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
-        _ = try handle.seekToEnd()
-        // Columns for what the Shortcut reads. Notes doesn't hand Shortcuts a note's
-        // account or whether it is pinned, so there are no columns for those.
-        try handle.write(contentsOf: Data("Title,Folder,Created,Modified,Attachments,Words,Text\r\n".utf8))
+        try spreadsheet(record) { try handle.write(contentsOf: $0) }
+        return url
+    }
+
+    /// The whole CSV, a piece at a time: the PDF prints the fingerprint of the same bytes.
+    private static func spreadsheet(_ record: NotesRecord, _ write: (Data) throws -> Void) throws {
+        try write(Data([0xEF, 0xBB, 0xBF]))
+        // Columns for what the Shortcut reads: it sends neither a note's account nor
+        // whether it is pinned.
+        try write(Data("Title,Folder,Created,Modified,Attachments,Words,Text\r\n".utf8))
         var chunk = ""
         for note in record.notes {
             let text = note.shownText.trimmingCharacters(in: .whitespacesAndNewlines)
             let row = [note.shownTitle, NotesFolders.parts(note.folderKey).folder, note.createdStamp, note.modifiedStamp,
                        String(note.attachmentCount), String(note.words), text.isEmpty ? noText : text]
             chunk += row.map(Exporter.cell).joined(separator: ",") + "\r\n"
-            if chunk.utf8.count > 1 << 18 { try handle.write(contentsOf: Data(chunk.utf8)); chunk = "" }
+            if chunk.utf8.count > 1 << 18 {
+                try Task.checkCancellation()
+                try write(Data(chunk.utf8))
+                chunk = ""
+            }
         }
-        try handle.write(contentsOf: Data(chunk.utf8))
-        return url
+        try write(Data(chunk.utf8))
     }
 
     // MARK: Markdown
@@ -46,7 +59,7 @@ enum NotesExporter {
             .joined(separator: " ")
             .split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " .").union(.whitespaces))
-        let short = String(cleaned.prefix(limit)).trimmingCharacters(in: CharacterSet(charactersIn: " .").union(.whitespaces))
+        let short = cleaned.prefix(limit).clipped(to: 200).trimmingCharacters(in: CharacterSet(charactersIn: " .").union(.whitespaces))
         return short.isEmpty ? fallback : short
     }
 
@@ -68,8 +81,24 @@ enum NotesExporter {
         if note.attachmentCount > 0 { lines.append("attachments: \(note.attachmentCount)") }
         lines += ["---", "", "# \(note.shownTitle)"]
         let body = note.body
-        if !body.isEmpty { lines += ["", body] }
+        if !body.isEmpty { lines += ["", markdownLists(body)] }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Notes hands a list over as a tab (one more for each level), the item's mark, a tab
+    /// and its text, which Markdown reads as a block of code.
+    static func markdownLists(_ text: String) -> String {
+        guard text.contains("\t") else { return text }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            guard let item = line.wholeMatch(of: /(\t+)([•⁃‣▪◦✓✔]|\d{1,9}[.)])\t(.*)/) else { return String(line) }
+            let mark = switch item.2 {
+            case "◦": "- [ ]"
+            case "✓", "✔": "- [x]"
+            case let number where number.first?.isNumber == true: String(number)
+            default: "-"
+            }
+            return String(repeating: "    ", count: item.1.count - 1) + mark + " " + item.3
+        }.joined(separator: "\n")
     }
 
     /// Where each note goes in the zip: a folder per Notes folder (inside one per
@@ -98,31 +127,30 @@ enum NotesExporter {
     static func markdown(_ record: NotesRecord) throws -> URL {
         let name = base(record)
         let fileManager = FileManager.default
-        let work = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = TemporaryFiles.notes.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? fileManager.removeItem(at: work) }
         let root = work.appending(path: name, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         let paths = markdownPaths(record)
-        for (note, path) in zip(record.notes, paths) {
+        for (index, (note, path)) in zip(record.notes, paths).enumerated() {
+            try Task.checkCancellation()
             try autoreleasepool {
-                let target = root.appending(path: path)
-                try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(markdownText(note, folder: record.folderName(of: note)).utf8).write(to: target)
+                var target = root.appending(path: path)
+                let text = Data(markdownText(note, folder: record.folderName(of: note)).utf8)
+                do {
+                    try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try text.write(to: target)
+                } catch CocoaError.fileWriteInvalidFileName {
+                    // A name iOS won't have costs the note its name, not everyone their file.
+                    target = root.appending(path: "Note \(index + 1).md")
+                    try text.write(to: target)
+                }
                 var dates: [FileAttributeKey: Any] = [.creationDate: Date(timeIntervalSince1970: note.created)]
                 dates[.modificationDate] = Date(timeIntervalSince1970: note.modified ?? note.created)
                 try? fileManager.setAttributes(dates, ofItemAtPath: target.path)
             }
         }
-        let url = Exporter.destination(name, "zip")
-        try? fileManager.removeItem(at: url)
-        var failure: NSError?
-        var moved: Error?
-        NSFileCoordinator().coordinate(readingItemAt: root, options: [.forUploading], error: &failure) { zipped in
-            do { try fileManager.copyItem(at: zipped, to: url) } catch { moved = error }
-        }
-        if let error = failure ?? moved { throw error }
-        Exporter.protect(url)
-        return url
+        return try Exporter.zipped(root, to: Exporter.destination(name, "zip", in: TemporaryFiles.notes))
     }
 
     // MARK: PDF
@@ -144,7 +172,7 @@ enum NotesExporter {
 
     static func pdf(_ record: NotesRecord, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         let page = Exporter.page, margin = Exporter.margin
-        let url = Exporter.destination(base(record), "pdf")
+        let url = Exporter.destination(base(record), "pdf", in: TemporaryFiles.notes)
         let width = page.width - margin * 2
         var reported = -1.0
         func report(_ value: Double) {
@@ -224,6 +252,7 @@ enum NotesExporter {
         rows.reserveCapacity(record.notes.count * 3)
         var lastFolder = ""
         for (index, note) in record.notes.enumerated() {
+            try Task.checkCancellation()
             autoreleasepool {
                 let folder = record.folderName(of: note)
                 if folder != lastFolder {
@@ -231,7 +260,9 @@ enum NotesExporter {
                     lastFolder = folder
                 }
                 rows.append(Row(kind: .heading, note: Int32(index), piece: 0, height: Float(headingHeight(note))))
-                for (part, piece) in pieces(note.body).enumerated() {
+                // A note of one line is all title, and that line is printed as one.
+                let isOneLine = note.body.isEmpty && !note.shownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                for (part, piece) in (isOneLine ? [] : pieces(note.body)).enumerated() {
                     rows.append(Row(kind: .piece, note: Int32(index), piece: Int32(part), height: Float(height(piece) + 2)))
                 }
                 rows.append(Row(kind: .gap, note: Int32(index), piece: 0, height: 22))
@@ -260,7 +291,7 @@ enum NotesExporter {
             y += needed
         }
         let total = breaks.count + 1
-        let fingerprint = digest(record)
+        let fingerprint = try digest(record)
 
         let format = UIGraphicsPDFRendererFormat()
         format.documentInfo = [kCGPDFContextTitle as String: "Notes", kCGPDFContextCreator as String: "Unbubble"]
@@ -274,7 +305,7 @@ enum NotesExporter {
             context.beginPage()
             cover(record, pages: total, fingerprint: fingerprint)
             footer(number: 1, of: total)
-            for (pageIndex, start) in breaks.enumerated() {
+            for (pageIndex, start) in breaks.enumerated() where !Task.isCancelled {
                 autoreleasepool {
                     context.beginPage()
                     let end = pageIndex + 1 < breaks.count ? breaks[pageIndex + 1] : rows.count
@@ -314,17 +345,15 @@ enum NotesExporter {
                 }
             }
         }
+        try Exporter.check(url, pages: total)
         Exporter.protect(url)
         return url
     }
 
-    /// A fingerprint of the exact notes in this file, so anyone can tell whether two
-    /// copies of this export hold the same content.
-    static func digest(_ record: NotesRecord) -> String {
+    /// The SHA-256 of the CSV of the same notes: anyone with that file can check it.
+    static func digest(_ record: NotesRecord) throws -> String {
         var hash = SHA256()
-        for note in record.notes {
-            hash.update(data: Data("\(note.createdStamp)\u{1F}\(note.title)\u{1F}\(note.folderKey)\u{1F}\(note.text)\u{1E}".utf8))
-        }
+        try spreadsheet(record) { hash.update(data: $0) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -352,13 +381,14 @@ enum NotesExporter {
         rows.append(("Words", record.words.formatted()))
         // What is not in this file, so the count can be checked.
         if record.missing > 0 { rows.append(("Not included", "\(record.missing.formatted()) notes iPhone listed but did not hand over")) }
-        if record.unread > 0 { rows.append(("Unreadable", "\(record.unread.formatted()) notes came back in a form that could not be read")) }
+        if record.unread > 0 { rows.append(("Unreadable", "\(record.unread.formatted()) notes came through with nothing in them")) }
+        if record.blankCount > 0 { rows.append(("Without text", "\(record.blankCount.formatted()) notes came with a title only, as locked notes do")) }
         if record.attachmentCount > 0 { rows.append(("Attachments", "\(record.attachmentCount.formatted()) photos, drawings and files, which stay in Notes")) }
         rows += [
             ("Pages", pages.formatted()),
-            ("Exported", long.string(from: Date())),
+            ("File made on", long.string(from: Date())),
             ("Time zone", TimeZone.current.identifier),
-            ("SHA-256 of contents", fingerprint),
+            ("SHA-256 of the CSV", fingerprint),
         ]
         for (label, value) in rows {
             line(label, Exporter.metaFont, gap: 2, color: .darkGray)

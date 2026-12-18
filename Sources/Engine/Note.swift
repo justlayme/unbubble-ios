@@ -20,6 +20,10 @@ struct ExportedNote: Codable, Sendable, Equatable {
     /// object-replacement character. Those stay in Notes.
     var attachmentCount: Int { text.unicodeScalars.reduce(0) { $0 + ($1 == "\u{FFFC}" ? 1 : 0) } }
 
+    /// A title and nothing else. A note's text starts with its title, so this is a locked
+    /// note: Notes gives Shortcuts its title and keeps its text.
+    var isBlank: Bool { !title.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// The text as it reads, without the marks where attachments sit.
     var shownText: String {
         guard text.contains("\u{FFFC}") else { return text }
@@ -101,8 +105,10 @@ struct NotesProgress: Codable, Sendable {
     var words = 0
     var oldest: TimeInterval?
     var newest: TimeInterval?
-    /// Requests that carried no note.
+    /// Requests that carried no note, and notes that came with a title and no text, as
+    /// locked ones do (optional, so a file saved by 1.3 still reads).
     var unread = 0
+    var blank: Int?
     /// The Shortcut said it had sent every note.
     var doneReceived = false
     /// The reader finished before the Shortcut had sent every note.
@@ -110,6 +116,24 @@ struct NotesProgress: Codable, Sendable {
     var finished = false
 
     var kept: Int { folders.values.reduce(0, +) }
+
+    private static let dayFormat = Exporter.fixed("yyyy-MM-dd")
+
+    mutating func add(_ note: ExportedNote) {
+        folders[note.folderKey, default: 0] += 1
+        if note.created > 0 {
+            days[Self.dayFormat.string(from: Date(timeIntervalSince1970: note.created)), default: 0] += 1
+            oldest = min(oldest ?? note.created, note.created)
+            newest = max(newest ?? note.created, note.created)
+        }
+        words += note.words
+        if note.isBlank { blank = (blank ?? 0) + 1 }
+    }
+
+    /// What is kept, counted again.
+    mutating func recount(from counts: NotesProgress) {
+        (folders, days, words, oldest, newest, blank) = (counts.folders, counts.days, counts.words, counts.oldest, counts.newest, counts.blank)
+    }
 }
 
 /// A finished notes export, ready to be written out.
@@ -192,6 +216,7 @@ struct NotesRecord: Sendable {
         self.unread = record.unread
     }
 
+    var blankCount: Int { notes.count(where: \.isBlank) }
     var words: Int { notes.reduce(0) { $0 + $1.words } }
     var attachmentCount: Int { notes.reduce(0) { $0 + $1.attachmentCount } }
     var firstCreated: TimeInterval? { notes.map(\.created).min() }

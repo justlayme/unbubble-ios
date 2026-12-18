@@ -31,13 +31,32 @@ final class NotesEngine {
     /// With no note for this long, the run is taken to have stopped.
     static let quietLimit: TimeInterval = 90
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { updateIdleTimer() } }
+    }
     private(set) var progress = NotesProgress()
     private(set) var lastDelivery = Date.distantPast
     var errorLine: String?
-    var shortcutAdded: Bool {
+    /// The Shortcut is on this iPhone: it has answered.
+    private(set) var shortcutAdded: Bool {
         didSet { UserDefaults.standard.set(shortcutAdded, forKey: Self.addedKey) }
     }
+    /// Apple's Add Shortcut page has been opened (see `ExportEngine`).
+    private var pageOpened: Bool {
+        didSet { UserDefaults.standard.set(pageOpened, forKey: Self.addedKey + ".opened") }
+    }
+    /// Shortcuts' Allow Sharing Large Amounts of Data is on: more notes have come through
+    /// than iPhone lets a Shortcut read without it. Until then the reader is told.
+    private(set) var sharesMany: Bool {
+        didSet { UserDefaults.standard.set(sharesMany, forKey: "notesSharesMany") }
+    }
+    let maker = FileMaker(name: "notes file")
+    /// The reader's own choice of folders, kept while they look at the other tab. Every
+    /// folder unless they choose.
+    var someFolders = false
+    var chosen: Set<String> = []
+    /// Apple's page comes before the first run, and not again unless the Shortcut is missing.
+    var opensPageFirst: Bool { !shortcutAdded && !pageOpened }
 
     /// One note per request; a very long note can still be tens of megabytes.
     private let receiver = LocalReceiver(port: NotesEngine.port, maxBody: 96 << 20)
@@ -45,6 +64,9 @@ final class NotesEngine {
     /// The notes already stored, by content. A run started again sends every note
     /// again from the newest; the ones already here are recognised and not kept twice.
     private var stored: Set<SHA256Digest> = []
+    /// What the run under way has sent, from its first note. Nil once the app has been
+    /// closed since: then nobody can say.
+    private var sent: Set<SHA256Digest>?
     private var preload: Task<Set<SHA256Digest>, Never>?
     private var watcher: Task<Void, Never>?
     private var restartedAt: Int?
@@ -52,6 +74,8 @@ final class NotesEngine {
     private var cameBack = false
     private var startsOnReturn = false
     private var stream: FileHandle?
+    /// How long this app has been on screen with Shortcuts not yet heard from.
+    private var opening: TimeInterval = 0
 
     /// Out of the phone's backups, like the messages export.
     nonisolated static let folder: URL = {
@@ -65,12 +89,11 @@ final class NotesEngine {
     private static var notesURL: URL { folder.appending(path: "notes.jsonl") }
     private static var progressURL: URL { folder.appending(path: "progress.json") }
     private static var addedKey: String { "shortcutAdded.\(shortcutName)" }
-    /// Finished files are named "Unbubble - Notes - …", so the launch sweep of
-    /// "Unbubble - " files takes any left behind.
     nonisolated static let filePrefix = "Unbubble - Notes - "
 
     var noteCount: Int { progress.kept }
     var hasExport: Bool { noteCount > 0 }
+    var countText: String { noteCount == 1 ? "1 note" : "\(noteCount.formatted()) notes" }
     var isBusy: Bool { phase == .opening || phase == .reading || phase == .paused }
     var folderCount: Int { progress.folders.count }
     /// Notes Export 2 reads folder names only, so folders are never split by account.
@@ -83,6 +106,8 @@ final class NotesEngine {
 
     init() {
         shortcutAdded = UserDefaults.standard.bool(forKey: Self.addedKey)
+        pageOpened = UserDefaults.standard.bool(forKey: Self.addedKey + ".opened")
+        sharesMany = UserDefaults.standard.bool(forKey: "notesSharesMany")
         if let data = try? Data(contentsOf: Self.progressURL),
            let saved = try? JSONDecoder().decode(NotesProgress.self, from: data) {
             progress = saved
@@ -98,13 +123,15 @@ final class NotesEngine {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-ub-clear") {
             clear()
+            (shortcutAdded, pageOpened, sharesMany) = (false, false, false)
             UserDefaults.standard.removeObject(forKey: "ub.source")
         }
         if arguments.contains("-ub-notes-added") { shortcutAdded = true }
-        if let index = arguments.firstIndex(of: "-ub-notes-token"), index + 1 < arguments.count {
+        if let token = Self.testToken {
             clear()
-            progress.token = arguments[index + 1]
-            receiver.allow(token: progress.token)
+            progress.token = token
+            receiver.allow(token: token)
+            sent = []
             phase = .opening
             UserDefaults.standard.set(ExportSource.notes.rawValue, forKey: "ub.source")
             watch()
@@ -116,41 +143,48 @@ final class NotesEngine {
     // MARK: Starting
 
     func addShortcut() async {
-        shortcutAdded = true
+        pageOpened = true
         await UIApplication.shared.open(Self.shortcutLink)
     }
 
     /// The first export needs the Shortcut, and only the reader can add it, so this
     /// opens Apple's add screen and carries on when they come back.
     func start() async {
-        guard shortcutAdded else {
+        guard !opensPageFirst else {
             startsOnReturn = true
-            await addShortcut()
-            return
+            return await addShortcut()
         }
         clear()
-        progress.token = UUID().uuidString
-        save()
         await launch()
     }
 
     /// Runs the Shortcut again. It starts from the newest note again; the notes
     /// already here are passed over, so only the time is spent twice.
     func resume() async {
-        if progress.token.isEmpty { progress.token = UUID().uuidString }
         progress.finished = false
         progress.stoppedEarly = false
         progress.position = 0
-        save()
+        // Everything is sent again, and counted again.
+        progress.unread = 0
         await launch()
     }
 
+    /// Every run has a token of its own, so one that was replaced ends at its next note.
     private func launch() async {
-        guard !progress.token.isEmpty else { return }
+        progress.token = UUID().uuidString
+        #if DEBUG
+        if let token = Self.testToken { progress.token = token }
+        #endif
         receiver.allow(token: progress.token)
         errorLine = nil
+        opening = 0
+        sent = []
         phase = .opening
-        receiver.restart()
+        save()
+        receiver.refresh()
+        #if DEBUG
+        if Self.testToken != nil { return watch() }
+        #endif
         run.start(title: "Exporting notes")
         guard let link = Self.runLink(token: progress.token) else { return }
         guard UIApplication.shared.canOpenURL(link) else {
@@ -160,7 +194,6 @@ final class NotesEngine {
         }
         // iOS only opens another app for one that's on screen.
         if await UIApplication.shared.open(link) == false { phase = .paused }
-        updateIdleTimer()
         watch()
     }
 
@@ -168,13 +201,7 @@ final class NotesEngine {
     /// loopback address, never to the web. Shortcuts brings the reader back here when
     /// the run ends, however it ends.
     static func runLink(token: String) -> URL? {
-        let back = "unbubble://notes"
-        let params = [("name", shortcutName), ("input", "text"), ("text", token + "\nlocal"),
-                      ("x-success", back + "?result=success"), ("x-cancel", back + "?result=cancel"), ("x-error", back + "?result=error")]
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        let query = params.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
-        return URL(string: "shortcuts://x-callback-url/run-shortcut?" + query)
+        RunReturn.link(shortcut: shortcutName, text: token + "\nlocal", back: "notes", run: token, results: ["success", "cancel", "error"])
     }
 
     /// Stops reading and keeps what has arrived. A run still going is told to stop
@@ -184,34 +211,35 @@ final class NotesEngine {
         progress.finished = true
         progress.token = ""
         receiver.allow(token: "")
+        errorLine = nil
         phase = .finished
         run.finish()
-        updateIdleTimer()
         try? stream?.synchronize()
         save()
     }
 
     func clear() {
+        maker.cancel()
+        (someFolders, chosen) = (false, [])
+        startsOnReturn = false
         receiver.allow(token: "")
         watcher?.cancel()
+        watcher = nil
         run.finish()
         try? stream?.close()
         stream = nil
         for url in [Self.notesURL, Self.progressURL] {
             try? FileManager.default.removeItem(at: url)
         }
-        let temporary = URL.temporaryDirectory
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [] where name.hasPrefix(Self.filePrefix) {
-            try? FileManager.default.removeItem(at: temporary.appending(path: name))
-        }
+        TemporaryFiles.empty(TemporaryFiles.notes)
         stored.removeAll()
+        sent = nil
         preload?.cancel()
         preload = nil
         progress = NotesProgress()
         phase = .idle
         restartedAt = nil
         errorLine = nil
-        updateIdleTimer()
     }
 
     private func updateIdleTimer() {
@@ -229,11 +257,10 @@ final class NotesEngine {
         case .active:
             endBackground()
             if cameBack {
-                receiver.restart()
-                if startsOnReturn {
-                    startsOnReturn = false
-                    Task { await start() }
-                }
+                receiver.refresh()
+                // Never over an export that is already here.
+                if startsOnReturn, phase == .idle { Task { await start() } }
+                startsOnReturn = false
             }
             cameBack = false
         default: break
@@ -242,15 +269,19 @@ final class NotesEngine {
     }
 
     /// Shortcuts came back through the run link: the run is over, whole or not.
-    func returned(result: String?) {
-        guard phase == .opening || phase == .reading else { return }
-        if progress.doneReceived { return }
-        phase = .paused
-        if result == "error" {
-            errorLine = "Shortcuts stopped before every note arrived. Check that you tapped Always Allow, then resume, or use what arrived."
+    func returned(_ back: RunReturn) {
+        guard isBusy, back.run == progress.token, !progress.doneReceived else { return }
+        shortcutAdded = back.failure?.kind != .missing
+        pageOpened = shortcutAdded
+        if back.failure?.kind == .sharingOff { sharesMany = false }
+        // The run is over, and so is its background task: the next one gets its own.
+        if hasExport { phase = .paused; run.finish() } else { clear() }
+        errorLine = switch back.failure?.kind {
+        case nil: nil
+        case .lost: "Shortcuts lost touch with Unbubble. \(hasExport ? "Resume" : "Start again"), and stay in Shortcuts until it brings you back."
+        default: back.failure?.text(shortcut: Self.shortcutName)
         }
-        updateIdleTimer()
-        save()
+        if hasExport { save() }
     }
 
     private func endBackground() {
@@ -258,8 +289,14 @@ final class NotesEngine {
         background = .invalid
     }
 
+    /// iOS ended the background task, or the reader stopped the run from iOS's own progress
+    /// view. With the app on screen nothing is lost. Otherwise iOS is about to stop this app
+    /// too, so the run is told to end at its next note instead of failing on it.
     private func runStopped() {
-        guard phase == .reading || phase == .opening else { return }
+        guard phase == .reading || phase == .opening, UIApplication.shared.applicationState != .active else { return }
+        run.finish()
+        receiver.allow(token: "")
+        progress.token = ""
         phase = .paused
         save()
     }
@@ -267,21 +304,36 @@ final class NotesEngine {
     /// A run iOS ended leaves nothing to start it again, so this screen does, once
     /// per stopping point.
     private func watch() {
-        watcher?.cancel()
+        guard watcher == nil else { return }
         watcher = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                guard let self else { return }
-                guard self.phase == .reading, Date().timeIntervalSince(self.lastDelivery) > Self.quietLimit else { continue }
-                self.phase = .paused
-                self.updateIdleTimer()
-                self.save()
-                let place = self.noteCount
-                if UIApplication.shared.applicationState == .active, self.restartedAt != place {
-                    self.restartedAt = place
-                    await self.resume()
-                }
+                guard let self, !Task.isCancelled else { return }
+                await self.look(after: 5)
             }
+        }
+    }
+
+    private func look(after seconds: TimeInterval) async {
+        let isOnScreen = UIApplication.shared.applicationState == .active
+        switch phase {
+        case .opening:
+            if isOnScreen { opening += seconds }
+            if opening > Self.quietLimit { phase = .paused } else { run.tick() }
+        case .reading:
+            run.tick()
+            guard -lastDelivery.timeIntervalSinceNow > Self.quietLimit else { return }
+            phase = .paused
+            save()
+            if isOnScreen, restartedAt != noteCount {
+                restartedAt = noteCount
+                await resume()
+            }
+        case .paused:
+            // The run may still come back, and this app has to be there when it does.
+            if !progress.token.isEmpty, -lastDelivery.timeIntervalSinceNow < 360 { run.tick() }
+        case .idle, .finished:
+            break
         }
     }
 
@@ -301,29 +353,45 @@ final class NotesEngine {
             return Self.json(Self.stop)
         }
         lastDelivery = Date()
+        // Only now is it known that the Shortcut is there.
+        if !shortcutAdded { shortcutAdded = true }
+        watch()
         let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] ?? [:]
-        if path.hasSuffix("/shortcut/notes/v1/note") { return await note(body) }
+        if path.hasSuffix("/shortcut/notes/v1/note") { return await note(body, token: progress.token) }
         if path.hasSuffix("/shortcut/notes/v1/done") {
             progress.doneReceived = true
+            dropOldCopies()
             finishNow()
             return Self.json(["ok": true, "received": noteCount])
         }
         return Self.json(["ok": false, "error": "Unknown request."])
     }
 
-    private func note(_ body: [String: Any]) async -> Data {
+    private func note(_ body: [String: Any], token: String) async -> Data {
         await loadStored()
         // The reader may have finished or cleared this export while the file loaded.
-        guard !progress.token.isEmpty, !progress.finished else { return Self.json(Self.stop) }
-        if phase != .reading {
-            phase = .reading
-            updateIdleTimer()
-        }
+        guard token == progress.token, !progress.finished else { return Self.json(Self.stop) }
+        phase = .reading
         progress.position += 1
+        if progress.position > 10, !sharesMany { sharesMany = true }
         if let total = Int("\(body["total"] ?? "")".trimmingCharacters(in: .whitespaces)), total > 0 {
             progress.total = max(total, progress.position)
         }
-        if let note = Self.note(from: body) { keep(note) } else { progress.unread += 1 }
+        if let note = Self.note(from: body) {
+            guard keep(note) else {
+                // No room for this one, or for any after it: the run ends here, and one
+                // started again sends it again.
+                errorLine = "This iPhone couldn't save the last note. Free some space, then run it again."
+                receiver.allow(token: "")
+                progress.token = ""
+                phase = .paused
+                run.finish()
+                save()
+                return Self.json(Self.stop)
+            }
+        } else {
+            progress.unread += 1
+        }
         run.report(fraction: fraction ?? 0, title: "Exporting notes", subtitle: "\(noteCount.formatted()) notes")
         save()
         return Self.json(["ok": true])
@@ -349,23 +417,52 @@ final class NotesEngine {
                             modified: modified, modifiedStamp: modifiedStamp, pinned: false)
     }
 
-    private func keep(_ note: ExportedNote) {
+    /// False when it could not be written.
+    private func keep(_ note: ExportedNote) -> Bool {
         let key = Self.key(note)
-        guard stored.insert(key).inserted else { return }
-        openStream()
-        guard var line = try? JSONEncoder().encode(note) else { return }
+        sent?.insert(key)
+        guard !stored.contains(key), var line = try? JSONEncoder().encode(note) else { return true }
         line.append(0x0A)
-        try? stream?.write(contentsOf: line)
-        progress.folders[note.folderKey, default: 0] += 1
-        if note.created > 0 {
-            progress.days[Self.dayFormat.string(from: Date(timeIntervalSince1970: note.created)), default: 0] += 1
-            progress.oldest = min(progress.oldest ?? note.created, note.created)
-            progress.newest = max(progress.newest ?? note.created, note.created)
+        openStream()
+        guard let stream, let end = try? stream.seekToEnd() else { return false }
+        do { try stream.write(contentsOf: line) } catch {
+            // Half a line would take the next note with it.
+            try? stream.truncate(atOffset: end)
+            try? stream.close()
+            self.stream = nil
+            return false
         }
-        progress.words += note.words
+        stored.insert(key)
+        progress.add(note)
+        return true
     }
 
-    private static let dayFormat = Exporter.fixed("yyyy-MM-dd")
+    /// A note edited or moved while a run was stopped came through both ways. Once a run
+    /// has sent every note, what it didn't send is an old copy, or a note deleted since.
+    private func dropOldCopies() {
+        guard let sent, !sent.isEmpty, !stored.isSubset(of: sent) else { return }
+        try? stream?.close()
+        stream = nil
+        let url = Self.notesURL, fresh = url.appendingPathExtension("new")
+        let decoder = JSONDecoder()
+        var counts = NotesProgress()
+        do {
+            FileManager.default.createFile(atPath: fresh.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+            let file = try FileHandle(forWritingTo: fresh)
+            defer { try? file.close() }
+            try MessageFile.lines(in: url) { line in
+                guard let note = try? decoder.decode(ExportedNote.self, from: line), sent.contains(Self.key(note)) else { return }
+                try file.write(contentsOf: line + [0x0A])
+                counts.add(note)
+            }
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: fresh)
+        } catch {
+            try? FileManager.default.removeItem(at: fresh)
+            return
+        }
+        stored = sent
+        progress.recount(from: counts)
+    }
 
     nonisolated static func key(_ note: ExportedNote) -> SHA256Digest {
         SHA256.hash(data: Data("\(note.createdStamp)\u{1F}\(note.title)\u{1F}\(note.folderKey)\u{1F}\(note.text)".utf8))
@@ -377,8 +474,11 @@ final class NotesEngine {
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
         }
-        stream = try? FileHandle(forWritingTo: Self.notesURL)
-        _ = try? stream?.seekToEnd()
+        stream = try? FileHandle(forUpdating: Self.notesURL)
+        // A line cut short when the app was stopped is ended, so the next one stands alone.
+        guard let stream, let end = try? stream.seekToEnd(), end > 0 else { return }
+        try? stream.seek(toOffset: end - 1)
+        if (try? stream.read(upToCount: 1))?.first != 0x0A { try? stream.write(contentsOf: Data([0x0A])) }
     }
 
     /// After a restart of the app, what is already on disk still counts.
@@ -417,7 +517,7 @@ final class NotesEngine {
 
     func recordSource() -> NotesRecord.Source {
         try? stream?.synchronize()
-        return NotesRecord.Source(notesURL: Self.notesURL, total: progress.stoppedEarly ? nil : progress.total, unread: progress.unread)
+        return NotesRecord.Source(notesURL: Self.notesURL, total: progress.stoppedEarly || progress.doneReceived ? nil : progress.total, unread: progress.unread)
     }
 
     /// The finished export, read from disk off the main thread.
@@ -427,6 +527,13 @@ final class NotesEngine {
     }
 
     #if DEBUG
+    /// `-ub-notes-token x`: a test plays the Shortcut itself, under a token it chose.
+    private static let testToken: String? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-ub-notes-token"), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }()
+
     private func writeTestFiles() {
         Task {
             guard let record = try? await record() else { return }

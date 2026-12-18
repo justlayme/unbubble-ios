@@ -1,4 +1,3 @@
-import StoreKit
 import SwiftUI
 
 /// What the reader is exporting. Remembered between launches.
@@ -6,7 +5,9 @@ enum ExportSource: String {
     case messages, notes
 }
 
-/// Messages or Notes: two squares side by side, the chosen one lit.
+/// Messages or Notes, as two tabs: the chosen one is underlined. It must not look like a
+/// button: filled in, it was the one thing on the first screen people tapped, and nothing
+/// happened.
 struct SourcePicker: View {
     @Binding var source: ExportSource
 
@@ -28,12 +29,12 @@ struct SourcePicker: View {
             withAnimation(.easeOut(duration: 0.15)) { source = value }
         } label: {
             Text(title.uppercased()).actionFont().kerning(1.4)
-                .foregroundStyle(chosen ? Theme.ground : Theme.ink)
+                .foregroundStyle(chosen ? Theme.signal : Theme.soft)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .background(chosen ? Theme.signal : Color.clear)
+                .overlay(alignment: .bottom) { if chosen { Rectangle().fill(Theme.signal).frame(height: 2) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -68,11 +69,20 @@ struct StepRow: View {
 
 // MARK: Home
 
+extension NotesEngine {
+    /// Off on every iPhone to begin with, and the export ends after a few notes without it.
+    var setting: String? {
+        sharesMany ? nil : "Turn this on first: Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data. Without it iPhone stops the export after a few notes."
+    }
+}
+
 struct NotesHomeView: View {
     @Environment(NotesEngine.self) private var notes
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        PixelMark(alive: true).frame(height: 208).frame(maxWidth: .infinity).padding(.top, 6)
+        PixelMark(alive: true).frame(height: 132).frame(maxWidth: .infinity).padding(.top, 6)
         Text("Get your notes out, all at once.")
             .modifier(ScaledFont(38, weight: .semibold, relativeTo: .largeTitle)).tracking(-0.7)
             .fixedSize(horizontal: false, vertical: true)
@@ -80,24 +90,32 @@ struct NotesHomeView: View {
         Text("Export your notes as Markdown files in their folders, a printable PDF or a spreadsheet, with the day each one was made. No computer, and it all stays on your iPhone.")
             .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
+        if !textSize.pinsStart {
+            StartBar(title: "Start notes export", isFirst: notes.opensPageFirst, setting: notes.setting) { Task { await notes.start() } }
+        }
         VStack(spacing: 0) {
             Seam()
-            StepRow(number: "01", title: "Add the Notes Shortcut",
-                    detail: "Apple only lets Shortcuts read Notes. Tap Start notes export: Shortcuts opens. Tap the blue Add Shortcut button at the bottom, then tap ◀ Unbubble at the top left to come back. You only do this once.",
+            // Off on every iPhone to begin with, and without it a run ends after three notes.
+            StepRow(number: "01", title: "Turn on one setting",
+                    detail: "Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data. Without it iPhone stops the export after a few notes. You can turn it off again afterwards.",
+                    done: notes.sharesMany)
+            Seam()
+            StepRow(number: "02", title: "Add the Notes Shortcut",
+                    detail: "Apple only lets Shortcuts read Notes. The first time, Start notes export opens Apple's page for it: tap Add Shortcut, then ◀\u{00A0}Unbubble at the top left to come back. You only do this once.",
                     done: notes.shortcutAdded)
             Seam()
-            StepRow(number: "02", title: "Allow access",
+            StepRow(number: "03", title: "Allow access",
                     detail: "Tap Always Allow whenever iPhone asks, never Don't Allow. The Shortcut reads every note it is allowed to, in every folder.")
             Seam()
-            StepRow(number: "03", title: "Keep this screen open",
-                    detail: "Unlocked and plugged in while Unbubble reads. Shortcuts may flash up now and then and brings you back.")
+            StepRow(number: "04", title: "Stay in Shortcuts",
+                    detail: "Until it brings you back, with the phone unlocked and plugged in. A few hundred notes take a minute or two, a few thousand much longer.")
             Seam()
         }
-        LoopbackNotice()
-        PrimaryButton(title: "Start notes export") { Task { await notes.start() } }
-        if notes.shortcutAdded {
-            QuietButton(title: "Add the Notes Shortcut again") { Task { await notes.addShortcut() } }
+        if height == .compact, textSize.pinsStart { LoopbackNotice() }
+        if !notes.opensPageFirst {
+            AddAgainButton(title: "Add the Notes Shortcut again", shortcut: NotesEngine.shortcutName) { Task { await notes.addShortcut() } }
         }
+        HelpLinks()
     }
 }
 
@@ -105,7 +123,6 @@ struct NotesHomeView: View {
 
 struct NotesReadingView: View {
     @Environment(NotesEngine.self) private var notes
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         Wordmark()
@@ -136,24 +153,21 @@ struct NotesReadingView: View {
         }
         if notes.noteCount > 0 {
             HistoryGrid(days: notes.progress.days, noun: ("note", "notes"))
-            figures {
-                figure("Folders", notes.folderCount.formatted())
-                figure("Words", notes.progress.words.formatted())
-            }
+            Figures(items: [("Folders", notes.folderCount.formatted()), ("Words", notes.progress.words.formatted())])
         }
         Text(detail).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         // iPhone asks to allow 127.0.0.1 while the run is opening.
         if notes.phase == .opening { LoopbackNotice() }
         if notes.phase == .paused {
-            PrimaryButton(title: "Resume in Shortcuts") { Task { await notes.resume() } }
+            PrimaryButton(title: notes.hasExport ? "Resume in Shortcuts" : "Start the run again") { Task { await notes.resume() } }
         }
         if notes.hasExport {
             QuietButton(title: "Stop and use the \(notes.noteCount.formatted()) that arrived") { notes.finishNow() }
         }
-        if notes.phase == .opening {
-            QuietButton(title: "Add the Notes Shortcut again") { Task { await notes.addShortcut() } }
+        if notes.phase == .paused, !notes.hasExport {
+            AddAgainButton(title: "Add the Notes Shortcut again", shortcut: NotesEngine.shortcutName) { Task { await notes.addShortcut() } }
         }
-        Button { notes.clear() } label: { FootnoteLabel(text: "Cancel and delete") }.font(.footnote).foregroundStyle(Theme.dim)
+        DeleteButton(title: notes.hasExport ? "Cancel and delete" : "Cancel", what: notes.hasExport ? notes.countText : nil) { notes.clear() }
     }
 
     private var title: String {
@@ -173,24 +187,10 @@ struct NotesReadingView: View {
     private var detail: String {
         switch notes.phase {
         case .opening: "Tap Always Allow whenever iPhone asks."
-        case .paused: "Nothing is lost: every note that arrived is saved on this iPhone. Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
-        default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this iPhone. Keep the phone unlocked; Shortcuts brings you back when it's done. Your notes never leave this iPhone."
+        case .paused: !notes.hasExport ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
+            : "Nothing is lost: every note that arrived is saved on this iPhone. Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
+        default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this iPhone, and goes fastest when you stay in Shortcuts with the phone unlocked. It brings you back when it's done. Your notes never leave this iPhone."
         }
-    }
-
-    /// Side by side, or one above the other at the accessibility text sizes.
-    private func figures(@ViewBuilder _ content: () -> some View) -> some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout())
-        return layout(content)
-    }
-
-    private func figure(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            SmallLabel(text: label)
-            Text(value).font(.system(.title3, design: .monospaced).weight(.medium))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -198,15 +198,6 @@ struct NotesReadingView: View {
 
 struct NotesFinishedView: View {
     @Environment(NotesEngine.self) private var notes
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.requestReview) private var requestReview
-    @State private var file: ExportFile?
-    @State private var working: Double?
-    @State private var failure: String?
-    @State private var making = ""
-    /// The reader's own choice of folders. Every folder unless they choose.
-    @State private var someFolders = false
-    @State private var chosen: Set<String> = []
 
     var body: some View {
         Wordmark()
@@ -220,41 +211,30 @@ struct NotesFinishedView: View {
                 .accessibilityElement(children: .combine)
             }
             HistoryGrid(days: notes.progress.days, noun: ("note", "notes"))
-            figures {
-                figure("Folders", notes.folderCount.formatted())
-                figure("Words", notes.progress.words.formatted())
-            }
+            Figures(items: [("Folders", notes.folderCount.formatted()), ("Words", notes.progress.words.formatted())])
             if notes.folderCount > 1 { folderChoice }
             VStack(spacing: 0) {
                 Seam()
-                option(.folder, "Markdown", "A .zip with one Markdown file per note, in its folders, each with its title and dates. Ready for Obsidian, Bear, Notion or any text editor.",
-                       tag: "Best for moving your notes") { export(.markdown) }
+                OptionRow(glyph: .folder, title: "Markdown", detail: "A .zip with one Markdown file per note, in its folders, each with its title and dates. Ready for Obsidian, Bear, Notion or any text editor.",
+                          tag: "Best for moving your notes") { export(.markdown) }
                 Seam()
-                option(.page, "PDF", "A printable book of your notes: each one with its title, folder and dates, numbered pages and a fingerprint of its contents.") { export(.pdf) }
+                OptionRow(glyph: .page, title: "PDF", detail: "A printable book of your notes: each one with its title, folder and dates, numbered pages and a fingerprint anyone can check.") { export(.pdf) }
                 Seam()
-                option(.table, "CSV", "A spreadsheet with one row per note: title, folder, the day it was made and last changed, and its text.") { export(.csv) }
+                OptionRow(glyph: .table, title: "CSV", detail: "A spreadsheet with one row per note: title, folder, the day it was made and last changed, and its text.") { export(.csv) }
                 Seam()
             }
+            .disabled(notes.maker.isBusy)
             if notes.progress.stoppedEarly {
-                note(stoppedLine)
+                Note(stoppedLine)
             } else if notes.progress.unread > 0 || missing > 0 {
-                note(notMovedLine)
+                Note(notMovedLine)
             }
-            note("Photos, drawings and files inside notes stay in Notes. Each file says how many a note has.")
-            if let working {
-                ProgressView(value: working).tint(Theme.signal).accessibilityLabel(making)
+            if let blank = notes.progress.blank, blank > 0 {
+                Note(blank == 1 ? "1 note came with a title and no text, as locked notes do. To get its text, open it in Notes, remove its lock and export again."
+                     : "\(blank.formatted()) notes came with a title and no text, as locked notes do. To get their text, open them in Notes, remove their locks and export again.")
             }
-            if let failure {
-                Text(failure).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    .onAppear { AccessibilityNotification.Announcement(failure).post() }
-            }
-            Button { notes.clear() } label: { FootnoteLabel(text: "Delete this notes export and start over") }
-                .font(.footnote).foregroundStyle(Theme.dim)
-                .sheet(item: $file) { item in
-                    ShareSheet(url: item.url) {
-                        ReviewAsk.once("ub.shareReviewVersion", after: 1) { requestReview() }
-                    }
-                }
+            Note("Photos, drawings and files inside notes stay in Notes; each file says how many a note has. Folders with the same name are put together.")
+            DeleteButton(title: "Delete this notes export and start over", what: notes.countText) { notes.clear() }
         } else {
             Text("No notes came through").font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
@@ -266,13 +246,13 @@ struct NotesFinishedView: View {
     }
 
     private var missing: Int {
-        guard let total = notes.progress.total else { return 0 }
+        guard !notes.progress.doneReceived, let total = notes.progress.total else { return 0 }
         return max(0, total - notes.noteCount - notes.progress.unread)
     }
 
     private var notMovedLine: String {
         let count = max(missing, notes.progress.unread)
-        return "\(count.formatted()) of the notes iPhone listed didn't come through, so they aren't in these files. Locked notes keep their text to themselves."
+        return "\(count.formatted()) of the notes iPhone listed didn't come through, so they aren't in these files."
     }
 
     private var stoppedLine: String {
@@ -296,18 +276,19 @@ struct NotesFinishedView: View {
     }
 
     private var folderChoice: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: $someFolders.animation()) {
+        @Bindable var notes = notes
+        return VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: $notes.someFolders.animation()) {
                 Text("Only export some folders").font(.headline).foregroundStyle(Theme.ink)
             }
             .tint(Theme.signal)
-            .onChange(of: someFolders) { _, on in
-                if on { chosen = Set(notes.progress.folders.keys) }
+            .onChange(of: notes.someFolders) { _, on in
+                if on { notes.chosen = Set(notes.progress.folders.keys) }
             }
-            if someFolders {
+            if notes.someFolders {
                 ForEach(folders, id: \.key) { folder in
-                    Toggle(isOn: Binding(get: { chosen.contains(folder.key) },
-                                         set: { on in if on { chosen.insert(folder.key) } else { chosen.remove(folder.key) } })) {
+                    Toggle(isOn: Binding(get: { notes.chosen.contains(folder.key) },
+                                         set: { on in if on { notes.chosen.insert(folder.key) } else { notes.chosen.remove(folder.key) } })) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(folder.name).font(.subheadline).foregroundStyle(Theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -316,92 +297,34 @@ struct NotesFinishedView: View {
                         }
                     }
                     .tint(Theme.signal)
-                    .accessibilityValue(chosen.contains(folder.key) ? "Included, \(folder.count) notes" : "Left out, \(folder.count) notes")
+                    .accessibilityValue(notes.chosen.contains(folder.key) ? "Included, \(folder.count) notes" : "Left out, \(folder.count) notes")
                 }
-                note(chosenLine)
+                Note(chosenLine)
             }
         }
-        .disabled(working != nil)
+        .disabled(notes.maker.isBusy)
     }
 
     private var chosenLine: String {
-        let count = notes.progress.folders.filter { chosen.contains($0.key) }.values.reduce(0, +)
+        let count = notes.progress.folders.filter { notes.chosen.contains($0.key) }.values.reduce(0, +)
         return count == 0 ? "Choose at least one folder." : "Every file below holds the \(count.formatted()) \(count == 1 ? "note" : "notes") in these folders."
     }
 
     private enum Format { case markdown, pdf, csv }
 
     private func export(_ format: Format) {
-        if someFolders, chosen.isEmpty {
-            failure = "Choose at least one folder first."
-            return
-        }
-        making = switch format { case .markdown: "Markdown"; case .pdf: "PDF"; case .csv: "CSV" }
-        working = 0
-        failure = nil
-        let folders = someFolders ? chosen : nil
-        Task {
-            do {
-                var record = try await notes.record()
-                if let folders { record = record.only(folders: folders) }
-                let made = record
-                let url: URL = try await Task.detached(priority: .userInitiated) {
-                    switch format {
-                    case .markdown: return try NotesExporter.markdown(made)
-                    case .csv: return try NotesExporter.csv(made)
-                    case .pdf: return try NotesExporter.pdf(made) { value in
-                        Task { @MainActor in working = value }
-                    }
-                    }
-                }.value
-                working = nil
-                file = ExportFile(url: url)
-            } catch {
-                working = nil
-                failure = "Couldn't make the file: \(error.localizedDescription)"
+        let title = switch format { case .markdown: "Markdown"; case .pdf: "PDF"; case .csv: "CSV" }
+        let folders = notes.someFolders ? notes.chosen : nil
+        let notes = notes
+        notes.maker.make(title) { report in
+            var record = try await notes.record()
+            if let folders { record = record.only(folders: folders) }
+            guard !record.notes.isEmpty else { throw NotesExporter.Failure.noFolder }
+            return switch format {
+            case .markdown: try NotesExporter.markdown(record)
+            case .csv: try NotesExporter.csv(record)
+            case .pdf: try NotesExporter.pdf(record, progress: report)
             }
         }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func figures(@ViewBuilder _ content: () -> some View) -> some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout())
-        return layout(content)
-    }
-
-    private func figure(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            SmallLabel(text: label)
-            Text(value).font(.system(.title3, design: .monospaced).weight(.medium))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func option(_ glyph: PixelGlyph.Shape, _ title: String, _ detail: String, tag: String? = nil,
-                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 16) {
-                PixelGlyph(shape: glyph).frame(width: 27).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 4) {
-                    if let tag { SmallLabel(text: tag, color: Theme.signal) }
-                    Text(title).font(.headline).foregroundStyle(Theme.ink)
-                    Text(detail).font(.footnote).foregroundStyle(Theme.soft).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                PixelGlyph(shape: .arrow, color: tag == nil ? Theme.dim : Theme.signal).frame(width: 14).padding(.top, 4)
-            }
-            .padding(.vertical, 16)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
-        .disabled(working != nil)
-        .accessibilityLabel(title)
-        .accessibilityValue(tag ?? "")
-        .accessibilityHint(detail)
     }
 }

@@ -56,6 +56,12 @@ struct ScaledFont: ViewModifier {
     }
 }
 
+extension DynamicTypeSize {
+    /// Whether the start, with what has to be read before it, can stay at the foot of the
+    /// screen. In larger text it fills a small iPhone's, so it goes on the page.
+    var pinsStart: Bool { self < .xLarge }
+}
+
 extension View {
     /// `Theme.label`, scaled with the text size.
     func labelFont() -> some View { modifier(ScaledFont(11, weight: .semibold, design: .monospaced, relativeTo: .caption2)) }

@@ -233,6 +233,9 @@ struct HistoryGrid: View {
     private static let mostYears = 20
 
     private let counts: [Int: [Int]]
+    /// The years as messages are dated: on a phone set to the Buddhist or Japanese calendar
+    /// its own would put every square in another century.
+    private static let calendar = Calendar(identifier: .gregorian)
     private let years: [Int]
     private let busiest: Int
     private let place: (year: Int, cell: Int)?
@@ -254,11 +257,11 @@ struct HistoryGrid: View {
         }
         self.summary = Self.summary(months: months, reached: reached, noun: noun)
         let place = reached.map { date -> (year: Int, cell: Int) in
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+            let parts = Self.calendar.dateComponents([.year, .month, .day], from: date)
             return (parts.year ?? 0, Self.cell(month: parts.month ?? 1, day: parts.day ?? 1))
         }
         let known = Array(counts.keys) + (place.map { [$0.year] } ?? [])
-        let newest = known.max() ?? Calendar.current.component(.year, from: Date())
+        let newest = known.max() ?? Self.calendar.component(.year, from: Date())
         let oldest = max(known.min() ?? newest, newest - Self.mostYears + 1)
         self.counts = counts
         self.years = Array(stride(from: newest, through: oldest, by: -1))
@@ -268,14 +271,14 @@ struct HistoryGrid: View {
 
     private static func summary(months: [DateComponents: Int], reached: Date?, noun: (one: String, many: String)) -> String {
         func name(_ month: DateComponents) -> String {
-            Calendar.current.date(from: month).map { $0.formatted(.dateTime.month(.wide).year()) } ?? ""
+            Self.calendar.date(from: month).map { $0.formatted(.dateTime.month(.wide).year()) } ?? ""
         }
         var lines: [String] = []
         if let busiest = months.max(by: { $0.value < $1.value }),
-           let first = months.keys.compactMap({ Calendar.current.date(from: $0) }).min(),
-           let last = months.keys.compactMap({ Calendar.current.date(from: $0) }).max() {
+           let first = months.keys.compactMap({ Self.calendar.date(from: $0) }).min(),
+           let last = months.keys.compactMap({ Self.calendar.date(from: $0) }).max() {
             let total = months.values.reduce(0, +)
-            let span = (Calendar.current.dateComponents([.month], from: first, to: last).month ?? 0) + 1
+            let span = (Self.calendar.dateComponents([.month], from: first, to: last).month ?? 0) + 1
             lines.append("\(total.formatted()) \(total == 1 ? noun.one : noun.many)")
             lines.append("busiest month \(name(busiest.key)), \(busiest.value.formatted())")
             lines.append("\(noun.many) in \(months.count.formatted()) of \(span.formatted()) months")

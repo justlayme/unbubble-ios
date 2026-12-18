@@ -7,21 +7,21 @@ final class ExportAccuracyTests: XCTestCase {
         ExportedMessage(time: time, stamp: ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: time)), label: label, text: text, kind: kind)
     }
 
-    private func record(_ messages: [ExportedMessage], chat: String = "Trisha", recipients: [String] = ["Trisha"], sidesKnown: Bool = true) -> ExportRecord {
+    private func record(_ messages: [ExportedMessage], chat: String = "Trisha", recipients: [String] = ["Trisha"], oneSided: OneSided? = nil) -> ExportRecord {
         let sides = Sides(labels: messages.map { Sides.normalized($0.label) }, recipients: recipients, chat: chat)
-        return ExportRecord(chat: chat, messages: messages, sides: sides, attachments: [:], unread: 0, capped: 0, sidesKnown: sidesKnown)
+        return ExportRecord(chat: chat, messages: messages, sides: sides, attachments: [:], unread: 0, capped: 0, oneSided: oneSided)
     }
 
     func testOneSidedRecordMarksEveryMessageUnknown() {
         let messages = (0..<3_176).map { message(TimeInterval($0), "Trisha") }
-        let record = record(messages, sidesKnown: false)
+        let record = record(messages, oneSided: .oneName)
         XCTAssertEqual(record.sentCount, 0)
         XCTAssertEqual(record.receivedCount, 0)
         XCTAssertTrue(messages.allSatisfy { record.side(of: $0) == .unknown })
     }
 
     func testAnUnknownBlankSenderIsNeverWrittenAsTheReader() {
-        let record = record([message(1, ""), message(2, "Trisha")], sidesKnown: false)
+        let record = record([message(1, ""), message(2, "Trisha")], oneSided: .oneName)
         XCTAssertEqual(record.sender(of: record.messages[0]), "Unknown")
         XCTAssertEqual(record.sender(of: record.messages[1]), "Trisha")
     }
@@ -40,7 +40,7 @@ final class ExportAccuracyTests: XCTestCase {
 
     func testCSVOfAOneSidedChatSaysUnknown() throws {
         let messages = (0..<60).map { message(TimeInterval($0), "Trisha") }
-        let url = try Exporter.csv(record(messages, sidesKnown: false))
+        let url = try Exporter.csv(record(messages, oneSided: .oneName))
         defer { try? FileManager.default.removeItem(at: url) }
         let text = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(text.contains("\"Received\""))

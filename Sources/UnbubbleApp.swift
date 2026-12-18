@@ -12,12 +12,16 @@ struct UnbubbleApp: App {
                 .environment(engine)
                 .environment(notes)
                 .preferredColorScheme(.dark)
-                // Notes Export 2 comes back through its run link (x-success, x-cancel,
-                // x-error) when its run ends.
+                // Shortcuts comes back through the run link when a Notes run ends, or a
+                // Messages one fails. Export 5 also opens unbubble://… to bring the app
+                // forward, which needs nothing more.
                 .onOpenURL { url in
-                    guard url.scheme == "unbubble", url.host == "notes" else { return }
-                    let result = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "result" }?.value
-                    notes.returned(result: result)
+                    guard url.scheme == "unbubble" else { return }
+                    switch url.host {
+                    case "notes": notes.returned(RunReturn(url))
+                    case "messages": Task { await engine.returned(RunReturn(url)) }
+                    default: break
+                    }
                 }
         }
         .onChange(of: scenePhase) { _, phase in

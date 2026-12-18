@@ -5,15 +5,8 @@ import XCTest
 /// the largest accessibility size, plus the tasks themselves done by name the way
 /// VoiceOver and Voice Control reach them. The Shortcut is played by the test: it posts
 /// to the app's local receiver as Unbubble Export 4 would.
-final class AccessibilityTests: XCTestCase {
-    private let api = "http://127.0.0.1:47821/v1"
-    private let token = "a11y-\(UUID().uuidString.prefix(8))"
+final class AccessibilityTests: ScreenTests {
     private let chat = "Alex Rivera"
-    private let largest = "UICTContentSizeCategoryAccessibilityXXXL"
-
-    override func setUp() {
-        continueAfterFailure = true
-    }
 
     // MARK: Screens
 
@@ -21,7 +14,7 @@ final class AccessibilityTests: XCTestCase {
         let app = launch(["-ub-clear"])
         XCTAssertTrue(app.staticTexts["Get your messages out of their bubbles."].waitForExistence(timeout: 10))
         // Visible title = accessibility label, so "Tap Start export" works in Voice Control.
-        XCTAssertTrue(app.buttons["Start export"].exists)
+        XCTAssertTrue(app.buttons["Start export"].isHittable, "in sight without scrolling")
         XCTAssertTrue(app.staticTexts["From the makers of The Grey Mirror"].exists)
         let step = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Step 2, Pick a conversation'")).firstMatch
         XCTAssertTrue(step.exists, "each step is one element read as Step N, title, detail")
@@ -75,6 +68,7 @@ final class AccessibilityTests: XCTestCase {
             XCTAssertTrue(home.buttons["Notes"].waitForExistence(timeout: 10))
             home.buttons["Notes"].tap()
             XCTAssertTrue(home.buttons["Start notes export"].waitForExistence(timeout: 10))
+            XCTAssertTrue(home.buttons["Start notes export"].isHittable || textSize != nil, "in sight without scrolling")
             fits(home, "notes home" + tag)
             audit(home, "notes home" + tag)
             attach(home, "notes home" + tag)
@@ -109,26 +103,6 @@ final class AccessibilityTests: XCTestCase {
             audit(app, "notes finished, end" + tag)
             attach(app, "notes finished end" + tag)
         }
-    }
-
-    @discardableResult
-    private func notesPost(_ path: String, _ body: [String: String]) throws -> [String: Any] {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:47822/shortcut/notes/v1/\(path)")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "X-Unbubble-Token")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let done = expectation(description: path)
-        var reply: [String: Any] = [:]
-        var failure: Error?
-        URLSession.shared.dataTask(with: request) { data, _, error in
-            failure = error
-            reply = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 30)
-        if let failure { throw failure }
-        return reply
     }
 
     // MARK: Any width
@@ -212,9 +186,9 @@ final class AccessibilityTests: XCTestCase {
                 attach(app, "iPad \(name) finished end" + tag)
                 for _ in 0..<14 where !app.buttons["CSV"].isHittable { app.swipeDown() }
             }
-            app.buttons["Delete this export and start over"].firstMatch.tap()
+            confirm(app, deleting: "Delete this export and start over")
             XCTAssertTrue(app.buttons["Start export"].waitForExistence(timeout: 10))
-            for _ in 0..<8 where !app.buttons["Start export"].isHittable { app.swipeUp() }
+            XCTAssertTrue(app.buttons["Start export"].isHittable || textSize != nil, "the way in is in sight")
             for (name, size) in sizes.dropFirst(2) {
                 resize(app, to: size.width, height: size.height)
                 fits(app, "iPad \(name) home" + tag)
@@ -270,10 +244,13 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(app.buttons["CSV"].waitForExistence(timeout: 10))
         let history = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'History'")).firstMatch
         XCTAssertTrue((history.value as? String ?? "").contains("busiest month"))
-        for title in ["CSV", "PDF", "Add photos and files", "Get The Grey Mirror", "Get Textimony",
+        for title in ["CSV", "PDF", "Add photos and files", "Open Textimony",
                       "Delete this export and start over"] {
             XCTAssertTrue(app.buttons[title].exists, "\(title) is a button by its visible title")
         }
+        // "Open in The Grey Mirror" when that app is on the Simulator, "Get" otherwise.
+        XCTAssertTrue(app.buttons["Get The Grey Mirror"].exists || app.buttons["Open in The Grey Mirror"].exists,
+                      "The Grey Mirror's card has a button by its visible title")
         XCTAssertEqual(app.buttons["CSV"].value as? String, "Best for The Grey Mirror")
         audit(app, "finished" + tag)
         attach(app, "finished" + tag)
@@ -298,140 +275,13 @@ final class AccessibilityTests: XCTestCase {
             attach(app, "share \(title)" + tag)
             let close = app.buttons["Close"].firstMatch
             if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+            // The file stays offered at the foot of the screen until the reader is done with it.
+            let save = app.buttons["Save to Files"]
+            XCTAssertTrue(save.waitForExistence(timeout: 10), "\(title) stays ready to save after the share sheet closes")
+            XCTAssertTrue(app.buttons["Share"].exists, "and to share again")
+            app.buttons["Done"].tap()
             XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 10))
         }
-    }
-
-    // MARK: Helpers
-
-    private func launch(_ arguments: [String], textSize: String? = nil) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.terminate()
-        // The system rating prompt is asked once per version on the finished screen; mark
-        // it asked so it doesn't sit over the screens being checked.
-        let version = Bundle(for: Self.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        app.launchArguments = arguments + ["-ub.exportReviewVersion", version, "-ub.shareReviewVersion", version]
-        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
-        app.launch()
-        return app
-    }
-
-    /// Turns the device and waits until the window has finished turning with it.
-    private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation) {
-        XCUIDevice.shared.orientation = orientation
-        for _ in 0..<20 {
-            let frame = app.windows.firstMatch.frame
-            if frame.origin == .zero, (frame.width > frame.height) == orientation.isLandscape { break }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        Thread.sleep(forTimeInterval: 0.5)
-    }
-
-    /// Nothing visible runs past the window's sides, and the column keeps to a readable width.
-    private func fits(_ app: XCUIApplication, _ screen: String) {
-        let window = app.windows.firstMatch.frame
-        var widest: CGFloat = 0
-        for kind in [XCUIElement.ElementType.staticText, .button] {
-            for element in app.descendants(matching: kind).allElementsBoundByIndex where element.exists {
-                let frame = element.frame
-                // Only what is fully on screen: a row scrolled partly out of view can
-                // report its frame in the window's own coordinates.
-                guard !frame.isEmpty, frame.minY >= window.minY, frame.maxY <= window.maxY else { continue }
-                XCTAssertTrue(frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1,
-                              "\(screen): '\(element.label)' runs off the side, \(frame) in \(window)")
-                widest = max(widest, frame.width)
-            }
-        }
-        XCTAssertLessThanOrEqual(widest, 601, "\(screen): the column stays at a readable width")
-        print("FITS [\(screen)] window \(Int(window.width))x\(Int(window.height)), widest \(Int(widest))")
-    }
-
-    /// Fails the test with every issue the audit finds, by screen.
-    private func audit(_ app: XCUIApplication, _ screen: String) {
-        // Let a swipe's scrolling come to rest, so the audit reads still pixels.
-        Thread.sleep(forTimeInterval: 1.5)
-        do {
-            try app.performAccessibilityAudit(for: .all) { issue in
-                let element = issue.element.map { "\($0.elementType.rawValue) '\($0.label)'" } ?? "-"
-                // The audit's contrast check misreads small anti-aliased text. Measure the
-                // element's own pixels instead, and fail only below WCAG AA (4.5:1).
-                if issue.auditType == .contrast, let target = issue.element {
-                    // A line cut by the window's edge, or under the status bar after a
-                    // scroll, has too few of its own pixels on screen to measure: it is
-                    // judged on the screens where it is in the clear.
-                    let window = app.windows.firstMatch.frame
-                    if !window.insetBy(dx: -1, dy: -1).contains(target.frame) || !target.isHittable {
-                        print("AUDIT [\(screen)] contrast flagged on \(element), partly out of view; judged in the clear")
-                        return true
-                    }
-                    if let ratio = self.measuredContrast(app, target) {
-                        print("AUDIT [\(screen)] contrast flagged on \(element), measured \(String(format: "%.1f", ratio)):1")
-                        if ratio >= 4.5 { return true }
-                    }
-                }
-                // Reported with the whole button's frame and shown in full in every screenshot
-                // (the same button passes for GET TEXTIMONY and START EXPORT, and wraps and
-                // passes at AX5): checked by eye in the attachments, so noted, not failed.
-                if issue.auditType == .textClipped, issue.element?.label == "GET THE GREY MIRROR" {
-                    print("AUDIT [\(screen)] text clipped flagged on \(element); shown whole in the screenshot, noted")
-                    return true
-                }
-                print("AUDIT [\(screen)] \(issue.auditType): \(issue.compactDescription) — \(element)")
-                return false
-            }
-            print("AUDIT [\(screen)] passed")
-        } catch {
-            XCTFail("accessibility audit, \(screen): \(error)")
-        }
-    }
-
-    /// WCAG contrast between an element's background (its commonest colour) and the
-    /// colour of its text (the commonest colour far from the background), from a screenshot.
-    private func measuredContrast(_ app: XCUIApplication, _ element: XCUIElement) -> Double? {
-        guard let image = app.screenshot().image.cgImage else { return nil }
-        // The screenshot is of the window (iPhone, full-screen iPad) or of the whole
-        // screen (a resized iPad window); element frames are in screen points.
-        let window = app.windows.firstMatch.frame
-        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").windows.firstMatch.frame
-        let shown = [window, screen].first { abs(CGFloat(image.height) * $0.width / CGFloat(image.width) - $0.height) < 2 }
-        guard let shown, shown.width > 0 else { return nil }
-        let scale = CGFloat(image.width) / shown.width
-        let frame = element.frame.intersection(window)
-        guard !frame.isEmpty, let crop = image.cropping(to: CGRect(x: (frame.minX - shown.minX) * scale, y: (frame.minY - shown.minY) * scale,
-                                                                  width: frame.width * scale, height: frame.height * scale)) else { return nil }
-        let width = crop.width, height = crop.height
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
-        var counts: [UInt32: Int] = [:]
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            counts[UInt32(pixels[index]) << 16 | UInt32(pixels[index + 1]) << 8 | UInt32(pixels[index + 2]), default: 0] += 1
-        }
-        func luminance(_ rgb: UInt32) -> Double {
-            func channel(_ value: UInt32) -> Double {
-                let c = Double(value & 0xFF) / 255
-                return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * channel(rgb >> 16) + 0.7152 * channel(rgb >> 8) + 0.0722 * channel(rgb)
-        }
-        func ratio(_ a: UInt32, _ b: UInt32) -> Double {
-            let (x, y) = (luminance(a), luminance(b))
-            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-        }
-        guard let background = counts.max(by: { $0.value < $1.value })?.key else { return nil }
-        // Text is the commonest colour that stands apart from the background (the
-        // anti-aliased edges between the two are many colours, each rare).
-        let text = counts.filter { ratio($0.key, background) > 1.5 }.max(by: { $0.value < $1.value })?.key
-        return text.map { ratio($0, background) }
-    }
-
-    private func attach(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
     }
 
     /// The Shortcut's begin and one window of messages across three years.
@@ -453,31 +303,5 @@ final class AccessibilityTests: XCTestCase {
                            "b": bodies.joined(separator: separator), "ty": Array(repeating: "Message", count: messages).joined(separator: separator),
                            "c": chats.joined(separator: separator)])
         if finish { try post("finalize", [:]) }
-    }
-
-    @discardableResult
-    private func post(_ path: String, _ body: [String: String]) throws -> [String: Any] {
-        var request = URLRequest(url: URL(string: "\(api)/\(path)")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "X-Unbubble-Token")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let done = expectation(description: path)
-        var reply: [String: Any] = [:]
-        var failure: Error?
-        URLSession.shared.dataTask(with: request) { data, _, error in
-            failure = error
-            reply = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 30)
-        if let failure { throw failure }
-        return reply
-    }
-
-    private func stamp(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = .current
-        return formatter.string(from: date)
     }
 }

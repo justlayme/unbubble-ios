@@ -1,3 +1,4 @@
+import PDFKit
 import XCTest
 @testable import Unbubble
 
@@ -43,7 +44,7 @@ final class NotesExportTests: XCTestCase {
         XCTAssertTrue(link.hasPrefix("shortcuts://x-callback-url/run-shortcut?"))
         XCTAssertTrue(link.contains("name=Unbubble%20Notes%20Export%202&"))
         XCTAssertTrue(link.contains("text=T0K3N%0Alocal&"), "the second line sends to 127.0.0.1, not the web")
-        XCTAssertTrue(link.contains("x-success=unbubble%3A%2F%2Fnotes%3Fresult%3Dsuccess"))
+        XCTAssertTrue(link.contains("x-success=unbubble%3A%2F%2Fnotes%3Frun%3DT0K3N%26result%3Dsuccess"))
         let items = try XCTUnwrap(URLComponents(string: link)?.queryItems)
         XCTAssertEqual(items.first { $0.name == "text" }?.value, "T0K3N\nlocal")
     }
@@ -83,6 +84,46 @@ final class NotesExportTests: XCTestCase {
         let url = try NotesExporter.markdown(record)
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(url.pathExtension, "zip")
-        XCTAssertGreaterThan(try Data(contentsOf: url).count, 100)
+        let entries = FilesTests.entries(try Data(contentsOf: url))
+        XCTAssertEqual(entries.filter { $0.name.hasSuffix(".md") }.count, 2)
+        XCTAssertTrue(entries.allSatisfy { $0.central & 0x0800 != 0 && $0.local & 0x0800 != 0 })
+    }
+
+    /// Notes sends a list item as a tab, its mark, a tab and its text: a code block in Markdown.
+    func testListsAreLists() {
+        XCTAssertEqual(NotesExporter.markdownLists("Pack\n\t◦\tsocks\n\t✓\tpassport\n\t•\tmaybe\n\t\t⁃\tsnorkel\n\t2.\tsecond\nplain\ttab"),
+                       "Pack\n- [ ] socks\n- [x] passport\n- maybe\n    - snorkel\n2. second\nplain\ttab")
+    }
+
+    /// One title of 70 skin-tone thumbs used to cost everyone their whole file.
+    func testATitleTooLongForAFileName() throws {
+        let notes = try [body(String(repeating: "👍🏽", count: 70), "x"), body("Plain", "Plain\ntext")].map { try XCTUnwrap(NotesEngine.note(from: $0)) }
+        let url = try NotesExporter.markdown(NotesRecord(notes: notes))
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(FilesTests.entries(try Data(contentsOf: url)).filter { $0.name.hasSuffix(".md") }.count, 2)
+    }
+
+    func testANoteOfOneLineIsNotMarkedEmpty() throws {
+        for (text, isMarked) in [("Buy milk", false), ("", true)] {
+            let url = try NotesExporter.pdf(NotesRecord(notes: [try XCTUnwrap(NotesEngine.note(from: body("Buy milk", text)))])) { _ in }
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(PDFDocument(url: url)?.string?.contains(NotesExporter.noText), isMarked)
+        }
+    }
+
+    /// Notes hands over a locked note's title and keeps its text.
+    func testLockedNotesAreCounted() throws {
+        var progress = NotesProgress()
+        for note in try [body("Locked", ""), body("One line", "One line"), body("Plain", "Plain\ntext")].map({ try XCTUnwrap(NotesEngine.note(from: $0)) }) { progress.add(note) }
+        XCTAssertEqual(progress.blank, 1)
+        XCTAssertEqual(progress.kept, 3)
+        XCTAssertEqual(progress.days.values.reduce(0, +), 3)
+    }
+
+    func testAProgressFileFrom13StillReads() throws {
+        let old = #"{"token":"t","total":9,"position":4,"folders":{"\u001fNotes":4},"days":{},"words":12,"unread":0,"doneReceived":false,"stoppedEarly":false,"finished":false}"#
+        let progress = try JSONDecoder().decode(NotesProgress.self, from: Data(old.utf8))
+        XCTAssertEqual(progress.kept, 4)
+        XCTAssertNil(progress.blank)
     }
 }

@@ -24,8 +24,10 @@ final class LocalReceiver: @unchecked Sendable {
         let path: String
         let headers: [String: String]
         let body: Data
-        /// Where the body went, for a request that carries a file.
+        /// Where the body went, for a request that carries a file, and whether all of it
+        /// got there: a phone that runs out of storage can keep half a video.
         let file: URL?
+        var isCut = false
 
         var token: String? { headers["x-unbubble-token"] }
     }
@@ -39,6 +41,10 @@ final class LocalReceiver: @unchecked Sendable {
     /// is written unless it carries this token.
     private let tokenLock = NSLock()
     private var allowedToken = ""
+    /// Bytes are arriving from the current export's Shortcut: a long video takes a while.
+    /// Called at most once a second.
+    var onActivity: (@Sendable () -> Void)?
+    private var lastActivity = Date.distantPast
 
     func allow(token: String) {
         tokenLock.withLock { allowedToken = token }
@@ -55,12 +61,34 @@ final class LocalReceiver: @unchecked Sendable {
         }
     }
 
-    /// iOS can take a listener away while the app is suspended.
-    func restart() {
+    /// iOS can take a listener away while the app is suspended, and it may still call itself
+    /// ready. Closing a good one refuses whatever the Shortcut sends in the next fifth of a
+    /// second, which ends the run, so it is knocked on first and replaced only if nobody
+    /// answers.
+    func refresh() {
         queue.async { [self] in
-            listener?.cancel()
-            listener = nil
-            open()
+            guard listener != nil else { return open() }
+            let knock = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            var isSettled = false
+            func settle(_ isOpen: Bool) {
+                guard !isSettled else { return }
+                isSettled = true
+                knock.cancel()
+                if !isOpen {
+                    listener?.cancel()
+                    listener = nil
+                    open()
+                }
+            }
+            knock.stateUpdateHandler = { state in
+                switch state {
+                case .ready: settle(true)
+                case .failed, .waiting: settle(false)
+                default: break
+                }
+            }
+            knock.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 1) { settle(false) }
         }
     }
 
@@ -93,7 +121,13 @@ final class LocalReceiver: @unchecked Sendable {
     private func read(_ connection: NWConnection, _ incoming: Incoming) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, finished, error in
             guard let self else { return }
-            if let data { incoming.add(data) }
+            if let data {
+                incoming.add(data)
+                if incoming.isOurs, -self.lastActivity.timeIntervalSinceNow > 1 {
+                    self.lastActivity = Date()
+                    self.onActivity?()
+                }
+            }
             if incoming.takeContinueRequest() {
                 connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
             }
@@ -141,6 +175,11 @@ final class LocalReceiver: @unchecked Sendable {
         private var wantsContinue = false
         private var complete = false
         private(set) var isBroken = false
+        /// From the current export's Shortcut. A file that isn't is read to its end and
+        /// dropped: a refused connection would end that run with an error.
+        private(set) var isOurs = false
+        private var isDropped = false
+        private var isCut = false
 
         /// Anything bigger than the receiver's `maxBody` isn't the Shortcut and is
         /// dropped before it can fill memory. Files go to disk.
@@ -152,7 +191,7 @@ final class LocalReceiver: @unchecked Sendable {
             guard complete, let path else { return nil }
             try? sink?.close()
             sink = nil
-            return Request(path: path, headers: headers, body: body, file: file)
+            return Request(path: path, headers: headers, body: body, file: file, isCut: isCut)
         }
 
         func takeContinueRequest() -> Bool {
@@ -163,7 +202,7 @@ final class LocalReceiver: @unchecked Sendable {
         func add(_ data: Data) {
             received += data.count
             guard !isBroken else { return }
-            if received > (sink == nil ? Self.maxHead + maxBody : Self.maxHead + Self.maxFile) {
+            if received > (sink == nil && !isDropped ? Self.maxHead + maxBody : Self.maxHead + Self.maxFile) {
                 isBroken = true
                 return
             }
@@ -197,19 +236,25 @@ final class LocalReceiver: @unchecked Sendable {
             chunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
             wantsContinue = headers["expect"]?.lowercased().contains("100-continue") == true
             buffer = Data(buffer[end.upperBound...])
+            isOurs = receiver?.accepts(headers["x-unbubble-token"]) == true
             if parts[1].hasSuffix("/file") {
-                // Not this export's Shortcut: nothing is written.
-                guard receiver?.accepts(headers["x-unbubble-token"]) == true else { isBroken = true; return }
-                let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-                FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
-                file = url
-                sink = try? FileHandle(forWritingTo: url)
+                if isOurs {
+                    let url = TemporaryFiles.incoming.appending(path: UUID().uuidString)
+                    FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+                    file = url
+                    sink = try? FileHandle(forWritingTo: url)
+                    isCut = sink == nil
+                } else {
+                    isDropped = true
+                }
             }
             path = parts[1]
         }
 
         private func keep(_ data: Data) {
-            if let sink { try? sink.write(contentsOf: data) } else { body.append(data) }
+            if isDropped || isCut { return }
+            guard let sink else { return body.append(data) }
+            do { try sink.write(contentsOf: data) } catch { isCut = true }
         }
 
         private func readBody() {
