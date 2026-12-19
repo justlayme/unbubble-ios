@@ -73,14 +73,14 @@ extension View {
 struct SmallLabel: View {
     let text: String
     var color = Theme.dim
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // One line, as before, until an accessibility text size needs more. VoiceOver
-        // reads the words as written, not spelt out in capitals.
+        // One line where it fits, and a second rather than a cut-off word where it doesn't:
+        // "From the makers of The Grey Mirror" ran out of room at XXXL, which isn't one of
+        // the accessibility sizes. VoiceOver reads the words as written, not spelt out in
+        // capitals.
         Text(text.uppercased()).labelFont().kerning(1.6).foregroundStyle(color)
-            .lineLimit(textSize.isAccessibilitySize ? nil : 1)
-            .fixedSize(horizontal: false, vertical: textSize.isAccessibilitySize)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(text)
     }
 }
