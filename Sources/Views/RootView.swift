@@ -188,7 +188,7 @@ private struct HomeView: View {
                 .accessibilityAddTraits(.isHeader)
             Text("This iPhone is on iOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), where Apple's Messages actions in Shortcuts stop with an error as soon as you pick a conversation.")
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            Text("Update for free in Settings → General → Software Update, then open Unbubble again. If this iPhone can't update to iOS \(minimumExportIOS), plug it into a Windows PC and use the free Unbubble app for Windows instead.")
+            Text("Update for free in Settings > General > Software Update, then open Unbubble again. If this iPhone can't update to iOS \(minimumExportIOS), plug it into a Windows PC and use the free Unbubble app for Windows instead.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             Seam()
         }
