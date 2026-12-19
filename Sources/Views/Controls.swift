@@ -122,7 +122,9 @@ struct OptionRow: View {
 }
 
 /// The way in, at the foot of the screen and always in sight, with the 127.0.0.1 notice
-/// over it: the owner wants that read before a run (2026-11-18).
+/// over it: the owner wants that read before a run (2026-11-18). Kept short (2026-12-19:
+/// it took 35-42% of the screen): the notice, a line for each thing a first run needs, and
+/// the button. The numbered steps on the page say the rest.
 struct StartBar: View {
     let title: String
     /// The first time, Apple's page comes first, and nothing there says how to get back.
@@ -133,11 +135,11 @@ struct StartBar: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if showsNotice { LoopbackNotice() }
+        VStack(alignment: .leading, spacing: 8) {
+            if showsNotice { LoopbackNotice(compact: true) }
             Group {
                 if let setting { Text(setting) }
-                if isFirst { Text("First time: tap Add Shortcut on the next screen, then ◀\u{00A0}Unbubble at the top left to come back.") }
+                if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble.") }
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)

@@ -101,7 +101,8 @@ struct RootView: View {
     private func pinned(@ViewBuilder _ content: () -> some View) -> some View {
         VStack(spacing: 0) {
             Seam()
-            content().modifier(Column())
+            // The home indicator's own margin is below this, so the foot needs little more.
+            content().modifier(Column(top: 10, bottom: 4))
         }
         .background(Theme.ground)
     }
@@ -120,11 +121,15 @@ struct RootView: View {
 /// One readable column at any width: an iPhone in either orientation, an iPad at full, half
 /// or a third of the screen, a resized window.
 private struct Column: ViewModifier {
+    var top: CGFloat = 14
+    var bottom: CGFloat = 14
+
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: 600, alignment: .leading)
             .padding(.horizontal, 22)
-            .padding(.vertical, 14)
+            .padding(.top, top)
+            .padding(.bottom, bottom)
             .frame(maxWidth: .infinity)
     }
 }
@@ -586,13 +591,17 @@ private struct BalanceBar: View {
 /// It is this iPhone's own address for itself (LocalReceiver answers there only).
 struct LoopbackNotice: View {
     static let text = "THIS APP DOES NOT CONNECT TO ANY OUTSIDE WEBSITE OR EVEN THE INTERNET AT ALL. 127.0.0.1 IS YOUR OWN PHONE'S ADDRESS FOR ITSELF. IT WILL ONLY WORK IF YOU SELECT ALLOW. THANKS!"
+    /// Over the start button: the same words, in bold and boxed, a size smaller so the
+    /// button and the page above keep their room.
+    var compact = false
 
     var body: some View {
         Text(Self.text)
-            .font(.subheadline.weight(.heavy))
+            .font((compact ? Font.footnote : .subheadline).weight(.heavy))
             .foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(14)
+            .padding(.horizontal, compact ? 12 : 14)
+            .padding(.vertical, compact ? 10 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(Rectangle().stroke(Theme.signal, lineWidth: 2))
             .accessibilityIdentifier("loopback-notice")

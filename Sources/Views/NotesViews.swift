@@ -70,9 +70,10 @@ struct StepRow: View {
 // MARK: Home
 
 extension NotesEngine {
-    /// Off on every iPhone to begin with, and the export ends after a few notes without it.
+    /// Off on every iPhone to begin with, and the export ends after a few notes without it
+    /// (step 01 on the page says so; the bar under the start keeps to the path).
     var setting: String? {
-        sharesMany ? nil : "Turn this on first: Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data. Without it iPhone stops the export after a few notes."
+        sharesMany ? nil : "Turn this on first: Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data."
     }
 }
 
