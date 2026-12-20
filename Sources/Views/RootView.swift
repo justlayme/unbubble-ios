@@ -596,14 +596,17 @@ struct LoopbackNotice: View {
     var compact = false
 
     var body: some View {
-        Text(Self.text)
-            .font((compact ? Font.footnote : .subheadline).weight(.heavy))
-            .foregroundStyle(Theme.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, compact ? 12 : 14)
-            .padding(.vertical, compact ? 10 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(Rectangle().stroke(Theme.signal, lineWidth: 2))
-            .accessibilityIdentifier("loopback-notice")
+        // The words are the element; the box is drawn round them, outside its frame.
+        VStack(alignment: .leading, spacing: 0) {
+            Text(Self.text)
+                .font((compact ? Font.footnote : .subheadline).weight(.heavy))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("loopback-notice")
+        }
+        .padding(.horizontal, compact ? 12 : 14)
+        .padding(.vertical, compact ? 10 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(Rectangle().stroke(Theme.signal, lineWidth: 2))
     }
 }
