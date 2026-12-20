@@ -23,6 +23,8 @@ struct RootView: View {
     private var maker: FileMaker? { [engine.maker, notes.maker].first { $0.isBusy || $0.failure != nil || $0.ready != nil } }
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var height
+    /// The screen's own margin under the pinned bar: the home indicator's, or none.
+    @State private var footInset: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -59,6 +61,7 @@ struct RootView: View {
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { footInset = $0 }
         .foregroundStyle(Theme.ink)
         .shares(engine.maker)
         .shares(notes.maker)
@@ -101,8 +104,10 @@ struct RootView: View {
     private func pinned(@ViewBuilder _ content: () -> some View) -> some View {
         VStack(spacing: 0) {
             Seam()
-            // The home indicator's own margin is below this, so the foot needs little more.
-            content().modifier(Column(top: 10, bottom: 4))
+            // Under the bar a phone with a home indicator keeps its own margin (34 pt in
+            // portrait), so 4 pt is enough there. With none (iPhone SE, an iPad with a Home
+            // button) the bar ends at the screen's edge, and keeps 14 pt off it.
+            content().modifier(Column(top: 10, bottom: max(4, 14 - footInset)))
         }
         .background(Theme.ground)
     }
