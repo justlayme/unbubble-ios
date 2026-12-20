@@ -132,11 +132,14 @@ struct StartBar: View {
     /// What has to be done in Settings before this can work at all.
     var setting: String?
     var showsNotice = true
+    /// Pinned to the foot of the screen, where room is tight: the notice a size smaller.
+    /// On the page (XL text and up) it keeps its full size, as everywhere else.
+    var compactNotice = false
     let action: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if showsNotice { LoopbackNotice(compact: true) }
+            if showsNotice { LoopbackNotice(compact: compactNotice) }
             Group {
                 if let setting { Text(setting) }
                 if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble.") }

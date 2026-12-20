@@ -93,9 +93,9 @@ struct RootView: View {
         } else if textSize.pinsStart {
             switch source {
             case .messages where engine.phase == .idle && canExportOnThisIOS:
-                pinned { StartBar(title: "Start export", isFirst: engine.opensPageFirst, showsNotice: height != .compact) { Task { await engine.start() } } }
+                pinned { StartBar(title: "Start export", isFirst: engine.opensPageFirst, showsNotice: height != .compact, compactNotice: true) { Task { await engine.start() } } }
             case .notes where notes.phase == .idle:
-                pinned { StartBar(title: "Start notes export", isFirst: notes.opensPageFirst, setting: notes.setting, showsNotice: height != .compact) { Task { await notes.start() } } }
+                pinned { StartBar(title: "Start notes export", isFirst: notes.opensPageFirst, setting: notes.setting, showsNotice: height != .compact, compactNotice: true) { Task { await notes.start() } } }
             default: EmptyView()
             }
         }
