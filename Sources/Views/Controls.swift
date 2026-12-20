@@ -142,7 +142,7 @@ struct StartBar: View {
             if showsNotice { LoopbackNotice(compact: compactNotice) }
             Group {
                 if let setting { Text(setting) }
-                if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble.") }
+                if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble,\u{00A0}top\u{00A0}left.") }
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
