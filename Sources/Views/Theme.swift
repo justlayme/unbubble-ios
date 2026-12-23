@@ -190,3 +190,6 @@ struct OfferCard<Content: View>: View {
             .overlay(alignment: .leading) { Rectangle().fill(accent).frame(width: 3) }
     }
 }
+
+/// What the reader is holding, for lines that say where their messages stay.
+@MainActor let deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"

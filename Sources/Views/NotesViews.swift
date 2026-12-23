@@ -88,7 +88,7 @@ struct NotesHomeView: View {
             .modifier(ScaledFont(38, weight: .semibold, relativeTo: .largeTitle)).tracking(-0.7)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-        Text("Export your notes as Markdown files in their folders, a printable PDF or a spreadsheet, with the day each one was made. No computer, and it all stays on your iPhone.")
+        Text("Export your notes as Markdown files in their folders, a printable PDF or a spreadsheet, with the day each one was made. No computer, and it all stays on your \(deviceName).")
             .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
         if !textSize.pinsStart {
@@ -189,8 +189,8 @@ struct NotesReadingView: View {
         switch notes.phase {
         case .opening: "Tap Always Allow whenever iPhone asks."
         case .paused: !notes.hasExport ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
-            : "Nothing is lost: every note that arrived is saved on this iPhone. Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
-        default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this iPhone, and goes fastest when you stay in Shortcuts with the phone unlocked. It brings you back when it's done. Your notes never leave this iPhone."
+            : "Nothing is lost: every note that arrived is saved on this \(deviceName). Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
+        default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this \(deviceName), and goes fastest when you stay in Shortcuts with the \(deviceName) unlocked. It brings you back when it's done. Your notes never leave this \(deviceName)."
         }
     }
 }

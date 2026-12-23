@@ -182,7 +182,7 @@ private struct HomeView: View {
             .modifier(ScaledFont(38, weight: .semibold, relativeTo: .largeTitle)).tracking(-0.7)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-        Text("Export a whole conversation as a printable PDF or a spreadsheet, with every date and time. No computer, and it all stays on your iPhone.")
+        Text("Export a whole conversation as a printable PDF or a spreadsheet, with every date and time. No computer, and it all stays on your \(deviceName).")
             .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         Text("Open source, with no subscription, no account and no ads.")
             .fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
@@ -330,10 +330,10 @@ private struct ReadingView: View {
         switch engine.phase {
         case .opening: pass == nil ? "Tap Always Allow whenever iPhone asks, then pick the conversation." : "Tap Always Allow whenever iPhone asks."
         case .paused: !hasStarted ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
-            : pass != nil ? "Nothing is lost. Every file so far is saved on this iPhone. Resume to carry on from there, or keep what you have."
-            : "Nothing is lost. Everything so far is saved on this iPhone. Resume to carry on from there, or finish with what you have."
+            : pass != nil ? "Nothing is lost. Every file so far is saved on this \(deviceName). Resume to carry on from there, or keep what you have."
+            : "Nothing is lost. Everything so far is saved on this \(deviceName). Resume to carry on from there, or finish with what you have."
         default: (engine.progress.stopMs == nil ? "" : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
-            + "Keep this screen open, unlocked and plugged in: Unbubble finishes by itself. Shortcuts may flash up now and then, then brings you back. Your messages stay on this iPhone."
+            + "Keep this screen open, unlocked and plugged in: Unbubble finishes by itself. Shortcuts may flash up now and then, then brings you back. Your messages stay on this \(deviceName)."
         }
     }
 
@@ -396,7 +396,7 @@ private struct FinishedView: View {
                 } else {
                     OptionRow(glyph: .photo, title: "Add photos and files",
                               detail: (engine.attachmentsShown > 0 ? "This chat shows about \(engine.attachmentsShown.formatted()). " : "")
-                              + "Goes back through this conversation for its photos, videos and files. They stay on this iPhone until you export them.") { fetchFiles() }
+                              + "Goes back through this conversation for its photos, videos and files. They stay on this \(deviceName) until you export them.") { fetchFiles() }
                     Seam()
                 }
             }
@@ -483,7 +483,7 @@ private struct FinishedView: View {
                 PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
             }
             Text("A separate app from the makers of Unbubble, with a free preview. "
-                 + (greyMirrorInstalled ? "You choose where the file goes, and The Grey Mirror reads it on its servers." : "This export stays on your iPhone."))
+                 + (greyMirrorInstalled ? "You choose where the file goes, and The Grey Mirror reads it on its servers." : "This export stays on your \(deviceName)."))
                 .font(.caption).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
     }
