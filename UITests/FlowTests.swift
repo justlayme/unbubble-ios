@@ -73,7 +73,8 @@ final class FlowTests: ScreenTests {
     func testAFileSurvivesTheOtherTab() throws {
         let app = launch(["-ub-clear", "-ub-added", "-ub-token", token])
         _ = try begin()
-        for part in 0..<24 { _ = try batch(talk(400, from: 3_000 + Double(part) * 400 * 60, every: 60)) }
+        // Long enough that the PDF is still being written when the other tab comes up.
+        for part in 0..<72 { _ = try batch(talk(400, from: 3_000 + Double(part) * 400 * 60, every: 60)) }
         try post("finalize", [:])
         let pdf = app.buttons["PDF"]
         XCTAssertTrue(pdf.waitForExistence(timeout: 10))
@@ -85,7 +86,9 @@ final class FlowTests: ScreenTests {
         XCTAssertTrue(app.progressIndicators["Making your PDF"].waitForExistence(timeout: 5), "the tap shows at once")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(app.progressIndicators["Making your PDF"].frame), "where it can be seen")
         attach(app, "making a PDF")
+        // A swipe down on an open share sheet closes it, so stop at the first one that is enough.
         for _ in 0..<6 where !app.buttons["Notes"].isHittable { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.progressIndicators["Making your PDF"].exists, "still being made, so the tab changes first")
         app.buttons["Notes"].tap()
         let shown = app.otherElements["ActivityListView"].firstMatch.waitForExistence(timeout: 90) || app.navigationBars.firstMatch.waitForExistence(timeout: 5)
         XCTAssertTrue(shown)

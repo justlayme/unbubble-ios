@@ -449,7 +449,7 @@ final class ExportEngine {
             pass.stoppedEarly = !pass.isDone
             progress.files = pass
             if pass.isDone, pass.savedHere ?? 0 == 0, filesNote == nil {
-                filesNote = savedFiles == 0 ? "iPhone handed over no photos or files from this chat." : "No more photos or files came through."
+                filesNote = savedFiles == 0 ? "\(deviceName) handed over no photos or files from this chat." : "No more photos or files came through."
             }
         }
         progress.token = ""
@@ -505,7 +505,7 @@ final class ExportEngine {
         if !chat.isEmpty { input += "\n" + chat.replacingOccurrences(of: "\n", with: " ") }
         guard let link = Self.runLink(input: input, token: progress.token) else { return }
         guard UIApplication.shared.canOpenURL(link) else {
-            errorLine = "Shortcuts isn't on this iPhone. Install it from the App Store, then try again."
+            errorLine = "Shortcuts isn't on this \(deviceName). Install it from the App Store, then try again."
             phase = hasExport ? .paused : .idle
             waitingSince = nil
             return
@@ -1016,8 +1016,8 @@ final class ExportEngine {
 
     private static func unsaved(_ error: Error) -> String {
         (error as? CocoaError)?.code == .fileWriteOutOfSpace
-            ? "This iPhone is out of storage, so the last messages couldn't be saved. Free some space and Unbubble carries on."
-            : "iPhone didn't let Unbubble save the last messages. Keep it unlocked and Unbubble carries on."
+            ? "This \(deviceName) is out of storage, so the last messages couldn't be saved. Free some space and Unbubble carries on."
+            : "\(deviceName) didn't let Unbubble save the last messages. Keep it unlocked and Unbubble carries on."
     }
 
     private func report() {
@@ -1206,7 +1206,7 @@ final class ExportEngine {
                 if (pass.deadInRow ?? 0) >= 2, savedFiles == 0 {
                     // Not one bad photo: no one using iOS 26 has been seen to get any.
                     progress.files = pass
-                    filesNote = "Shortcuts on this iPhone stops whenever Unbubble asks it for a photo or file, so none could be copied. An iOS update may fix it."
+                    filesNote = "Shortcuts on this \(deviceName) stops whenever Unbubble asks it for a photo or file, so none could be copied. An iOS update may fix it."
                     stopFiles()
                     return Self.json(Self.over)
                 }
@@ -1268,7 +1268,7 @@ final class ExportEngine {
         let wanted = request.headers["content-length"].flatMap(Int.init) ?? bytes
         guard !request.isCut, bytes == wanted else {
             // Half a file is not the file. Nothing more will fit either.
-            filesNote = "This iPhone ran out of storage, so the last photo or file wasn't saved. Free some space, then get the rest."
+            filesNote = "This \(deviceName) ran out of storage, so the last photo or file wasn't saved. Free some space, then get the rest."
             stopFiles()
             return ok
         }

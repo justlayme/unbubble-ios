@@ -259,11 +259,11 @@ enum OneSided: Equatable, Sendable {
         let chat = chat.isEmpty ? "this person" : chat
         return switch self {
         case .oneName:
-            "iPhone signs your messages and \(chat)'s the same way, so this export can't say who wrote what. In Contacts, give \(chat) a card with only their own numbers and emails, and check that Settings > Apps > Contacts > My Info is your card. Then export again."
+            "\(deviceName) signs your messages and \(chat)'s the same way, so this export can't say who wrote what. In Contacts, give \(chat) a card with only their own numbers and emails, and check that Settings > Apps > Contacts > My Info is your card. Then export again."
         case .onlyMine:
-            "Only your own messages came through. iPhone files the other half under a number or email that isn't on \(chat)'s card. Add every number and email they write from to that card in Contacts, then export again."
+            "Only your own messages came through. \(deviceName) files the other half under a number or email that isn't on \(chat)'s card. Add every number and email they write from to that card in Contacts, then export again."
         case .onlyTheirs:
-            "Only \(chat)'s messages came through, though they answer yours. iPhone files your half under a number or email that isn't on \(chat)'s card. Add every number and email they use to that card in Contacts, then export again."
+            "Only \(chat)'s messages came through, though they answer yours. \(deviceName) files your half under a number or email that isn't on \(chat)'s card. Add every number and email they use to that card in Contacts, then export again."
         case .unclear:
             "Every message here is signed the same way. In Contacts, make sure \(chat)'s card holds every number and email they write from and none of yours, and that Settings > Apps > Contacts > My Info is your card. Then export again."
         case .mixed:

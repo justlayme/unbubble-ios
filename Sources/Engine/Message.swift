@@ -201,6 +201,8 @@ struct ExportProgress: Codable, Sendable {
     var isWhole = false
     var isCut = false
     var quotes: OneSided.Quotes?
+    /// Since 1.3.2: the file `days` and `phone` are in while photos are being saved (`ProgressStore`).
+    var history: String?
 
     init() {}
 
@@ -251,6 +253,7 @@ struct ExportProgress: Codable, Sendable {
         isWhole = try read(.isWhole, false)
         isCut = try read(.isCut, false)
         quotes = try values.decodeIfPresent(OneSided.Quotes.self, forKey: .quotes)
+        history = try values.decodeIfPresent(String.self, forKey: .history)
     }
 
     /// Every name the chosen chat goes by.

@@ -102,7 +102,7 @@ T = {
        "Unbubble là mã nguồn mở, và giờ bạn có thể mở mã nguồn chỉ với một chạm từ màn hình chính của ứng dụng."]),
 "ar-SA": dict(
   sub="مفتوح المصدر: SMS إلى PDF وCSV",
-  kw="مجاني,حفظ,طباعة,ملاحظات,imessage,obsidian,logs,timestamps,dates,sheet,threads,attorney,records",
+  kw="مجاني,حفظ,طباعة,ملاحظات,imessage,markdown,logs,timestamps,dates,sheet,threads,attorney,records",
   promo="مجاني ومفتوح المصدر. احفظ محادثة كاملة من تطبيق الرسائل بصيغة PDF أو CSV على iPhone مباشرةً. بلا اشتراك ولا حساب ولا إعلانات.",
   lead="مجاني ومفتوح المصدر: احفظ رسائل iPhone بصيغة PDF أو CSV، بلا اشتراك ولا حساب ولا إعلانات.",
   head="مجاني ومفتوح المصدر",
@@ -127,7 +127,7 @@ T = {
        "Unbubbleはオープンソースです。アプリのホーム画面からワンタップでコードを開けるようになりました。"]),
 "ko": dict(
   sub="오픈 소스: SMS를 PDF·CSV로",
-  kw="무료,저장,인쇄,백업,대화,기록,증거,소송,변호사,컴퓨터없이,아이폰,메모,imessage,download,archive,apple,private",
+  kw="무료,저장,인쇄,백업,대화,기록,증거,소송,변호사,컴퓨터없이,아이폰,메모,imessage,download,archive,proof,private",
   promo="무료 오픈 소스 앱. 메시지 앱의 대화 전체를 iPhone에서 바로 PDF나 CSV로 저장하세요. 구독도, 계정도, 광고도 없습니다.",
   lead="무료 오픈 소스 앱입니다. 구독도, 계정도, 광고도 없이 iPhone 문자 메시지를 PDF나 CSV로 저장하세요.",
   head="무료, 그리고 오픈 소스",
@@ -151,7 +151,7 @@ T = {
        "Unbubble 是开源 App,现在可从 App 主屏幕一键查看代码。"]),
 "zh-Hant": dict(
   sub="開源:訊息與簡訊轉 PDF、CSV",
-  kw="免費,備份,儲存,列印,聊天紀錄,備忘錄,證據,律師,imessage,photos,attachments,spreadsheet,excel,document,extract",
+  kw="免費,備份,儲存,列印,聊天紀錄,備忘錄,證據,律師,imessage,photos,attachments,spreadsheet,archive,document,extract",
   promo="免費且開放原始碼。直接在 iPhone 上把「訊息」中的整段對話存成 PDF 或 CSV。沒有訂閱、沒有帳號、沒有廣告,也沒有需要解鎖的功能。",
   lead="免費且開放原始碼:把 iPhone 簡訊存成 PDF 或 CSV,沒有訂閱、沒有帳號、沒有廣告。",
   head="免費且開放原始碼",
@@ -197,11 +197,27 @@ def describe(loc):
         text = without(without(text, "Também exporta SMS?"), "Posso imprimir mensagens")
     return text
 
+# Corrections from the 2026-12-23 review, locale by locale: promises the app doesn't make ("every
+# photo"), Spain's Spanish, labels as the app shows them, and unidiomatic phrases.
+FIXES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "listing-fixes-1.3.2.json")))
+FULL = {"zh-Hans": str.maketrans(",:?;", "，：？；"), "zh-Hant": str.maketrans(",:?;", "，：？；"), "ja": str.maketrans(":?()", "：？（）")}
+
+def correct(loc, row):
+    for a, b in FIXES[loc]:
+        hits = [k for k in row if a in row[k]]
+        assert hits and all(row[k].count(a) == 1 for k in hits), (loc, a, hits)
+        for k in hits: row[k] = row[k].replace(a, b)
+    if loc in FULL:
+        for k in ("subtitle", "promotionalText", "description", "whatsNew"):
+            row[k] = "".join(p if p.startswith("https://") else p.translate(FULL[loc]) for p in re.split(r"(https?://\S+)", row[k]))
+    return row
+
 out, bad = {}, []
 for loc, now in live.items():
     t = T[loc]; name = now["name"]
     row = {"subtitle": t["sub"], "keywords": t["kw"], "promotionalText": t["promo"], "description": describe(loc),
            "whatsNew": "\n".join(["• " + t["new"][0], notes[loc]["whatsNew"], "• " + t["new"][1]])}
+    row = correct(loc, row)
     out[loc] = row
     for field, most in (("subtitle", 30), ("keywords", 100), ("promotionalText", 170), ("description", 4000), ("whatsNew", 4000)):
         if len(row[field]) > most: bad.append((loc, field, len(row[field])))

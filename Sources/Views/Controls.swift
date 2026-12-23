@@ -47,7 +47,7 @@ struct AddAgainButton: View {
                 Button("Add it again", action: add)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("First delete every copy of \(shortcut) in Shortcuts. When it is there twice, iPhone runs neither.")
+                Text("First delete every copy of \(shortcut) in Shortcuts. When it is there twice, \(deviceName) runs neither.")
             }
     }
 }
@@ -104,9 +104,12 @@ struct OptionRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if let tag { SmallLabel(text: tag, color: Theme.signal) }
                     Text(title).font(.headline).foregroundStyle(Theme.ink)
-                    Text(detail).font(.footnote).foregroundStyle(Theme.soft).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(.footnote).foregroundStyle(Theme.soft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                // A button centres its wrapped lines unless told otherwise.
+                .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
                 PixelGlyph(shape: .arrow, color: tag == nil ? Theme.dim : Theme.signal).frame(width: 14).padding(.top, 4)
             }

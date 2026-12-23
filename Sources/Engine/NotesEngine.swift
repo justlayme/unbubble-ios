@@ -188,7 +188,7 @@ final class NotesEngine {
         run.start(title: "Exporting notes")
         guard let link = Self.runLink(token: progress.token) else { return }
         guard UIApplication.shared.canOpenURL(link) else {
-            errorLine = "Shortcuts isn't on this iPhone. Install it from the App Store, then try again."
+            errorLine = "Shortcuts isn't on this \(deviceName). Install it from the App Store, then try again."
             phase = hasExport ? .paused : .idle
             return
         }
@@ -381,7 +381,7 @@ final class NotesEngine {
             guard keep(note) else {
                 // No room for this one, or for any after it: the run ends here, and one
                 // started again sends it again.
-                errorLine = "This iPhone couldn't save the last note. Free some space, then run it again."
+                errorLine = "This \(deviceName) couldn't save the last note. Free some space, then run it again."
                 receiver.allow(token: "")
                 progress.token = ""
                 phase = .paused

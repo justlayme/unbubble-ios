@@ -98,7 +98,7 @@ struct NotesHomeView: View {
             Seam()
             // Off on every iPhone to begin with, and without it a run ends after three notes.
             StepRow(number: "01", title: "Turn on one setting",
-                    detail: "Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data. Without it iPhone stops the export after a few notes. You can turn it off again afterwards.",
+                    detail: "Settings > Apps > Shortcuts > Advanced > Allow Sharing Large Amounts of Data. Without it \(deviceName) stops the export after a few notes. You can turn it off again afterwards.",
                     done: notes.sharesMany)
             Seam()
             StepRow(number: "02", title: "Add the Notes Shortcut",
@@ -106,10 +106,10 @@ struct NotesHomeView: View {
                     done: notes.shortcutAdded)
             Seam()
             StepRow(number: "03", title: "Allow access",
-                    detail: "Tap Always Allow whenever iPhone asks, never Don't Allow. The Shortcut reads every note it is allowed to, in every folder.")
+                    detail: "Tap Always Allow whenever \(deviceName) asks, never Don't Allow. The Shortcut reads every note it is allowed to, in every folder.")
             Seam()
             StepRow(number: "04", title: "Stay in Shortcuts",
-                    detail: "Until it brings you back, with the phone unlocked and plugged in. A few hundred notes take a minute or two, a few thousand much longer.")
+                    detail: "Until it brings you back, with the \(deviceName) unlocked and plugged in. A few hundred notes take a minute or two, a few thousand much longer.")
             Seam()
         }
         if height == .compact, textSize.pinsStart { LoopbackNotice() }
@@ -187,8 +187,8 @@ struct NotesReadingView: View {
 
     private var detail: String {
         switch notes.phase {
-        case .opening: "Tap Always Allow whenever iPhone asks."
-        case .paused: !notes.hasExport ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
+        case .opening: "Tap Always Allow whenever \(deviceName) asks."
+        case .paused: !notes.hasExport ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
             : "Nothing is lost: every note that arrived is saved on this \(deviceName). Resume to run the Shortcut again (it passes over the notes already here), or use what arrived."
         default: "Shortcuts sends your notes newest first, one at a time, to Unbubble on this \(deviceName), and goes fastest when you stay in Shortcuts with the \(deviceName) unlocked. It brings you back when it's done. Your notes never leave this \(deviceName)."
         }
@@ -240,7 +240,7 @@ struct NotesFinishedView: View {
             Text("No notes came through").font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Shortcuts didn't hand over any notes. Check that you tapped Always Allow when iPhone asked about Notes, and that the Notes app on this iPhone shows your notes, then try again.")
+            Text("Shortcuts didn't hand over any notes. Check that you tapped Always Allow when \(deviceName) asked about Notes, and that the Notes app on this \(deviceName) shows your notes, then try again.")
                 .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             PrimaryButton(title: "Start again") { notes.clear() }
         }
@@ -253,7 +253,7 @@ struct NotesFinishedView: View {
 
     private var notMovedLine: String {
         let count = max(missing, notes.progress.unread)
-        return "\(count.formatted()) of the notes iPhone listed didn't come through, so they aren't in these files."
+        return "\(count.formatted()) of the notes \(deviceName) listed didn't come through, so they aren't in these files."
     }
 
     private var stoppedLine: String {

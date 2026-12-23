@@ -184,7 +184,7 @@ private struct HomeView: View {
             .accessibilityAddTraits(.isHeader)
         Text("Export a whole conversation as a printable PDF or a spreadsheet, with every date and time. No computer, and it all stays on your \(deviceName).")
             .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-        Text("Open source, with no subscription, no account and no ads.")
+        Text("Open source, with no subscription, no account and no tracking.")
             .fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
         if canExportOnThisIOS { steps } else { needsUpdate }
@@ -198,9 +198,9 @@ private struct HomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Needs iOS \(minimumExportIOS) or later")
                 .accessibilityAddTraits(.isHeader)
-            Text("This iPhone is on iOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), where Apple's Messages actions in Shortcuts stop with an error as soon as you pick a conversation.")
+            Text("This \(deviceName) is on iOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion), where Apple's Messages actions in Shortcuts stop with an error as soon as you pick a conversation.")
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            Text("Update for free in Settings > General > Software Update, then open Unbubble again. If this iPhone can't update to iOS \(minimumExportIOS), plug it into a Windows PC and use the free Unbubble app for Windows instead.")
+            Text("Update for free in Settings > General > Software Update, then open Unbubble again. If this \(deviceName) can't update to iOS \(minimumExportIOS), plug it into a Windows PC and use the free Unbubble app for Windows instead.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             Seam()
         }
@@ -217,7 +217,7 @@ private struct HomeView: View {
                     done: engine.shortcutAdded)
             Seam()
             StepRow(number: "02", title: "Pick a conversation",
-                    detail: "Shortcuts asks which chat: choose a one-to-one conversation. Tap Always Allow whenever iPhone asks, never Don't Allow.")
+                    detail: "Shortcuts asks which chat: choose a one-to-one conversation. Tap Always Allow whenever \(deviceName) asks, never Don't Allow.")
             Seam()
             StepRow(number: "03", title: "Keep this screen open",
                     detail: "Unlocked and plugged in while Unbubble reads. Shortcuts may flash up now and then and brings you back.")
@@ -328,8 +328,8 @@ private struct ReadingView: View {
 
     private var detail: String {
         switch engine.phase {
-        case .opening: pass == nil ? "Tap Always Allow whenever iPhone asks, then pick the conversation." : "Tap Always Allow whenever iPhone asks."
-        case .paused: !hasStarted ? "Shortcuts hasn't sent anything yet. If iPhone is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
+        case .opening: pass == nil ? "Tap Always Allow whenever \(deviceName) asks, then pick the conversation." : "Tap Always Allow whenever \(deviceName) asks."
+        case .paused: !hasStarted ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
             : pass != nil ? "Nothing is lost. Every file so far is saved on this \(deviceName). Resume to carry on from there, or keep what you have."
             : "Nothing is lost. Everything so far is saved on this \(deviceName). Resume to carry on from there, or finish with what you have."
         default: (engine.progress.stopMs == nil ? "" : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
@@ -403,12 +403,12 @@ private struct FinishedView: View {
             .disabled(engine.maker.isBusy)
             if let line = engine.filesNote { Note(line) }
             if engine.hasFilesMissing {
-                Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - savedFiles).formatted()) more are marked in the messages: not looked for yet, no longer on this iPhone, or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
+                Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - savedFiles).formatted()) more are marked in the messages: not looked for yet, no longer on this \(deviceName), or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
             }
             if let pass {
                 if pass.skipped > 0 {
-                    Note(pass.skipped == 1 ? "1 photo or file could not be copied: iPhone stopped on it each time."
-                         : "\(pass.skipped.formatted()) photos or files could not be copied: iPhone stopped on them each time.")
+                    Note(pass.skipped == 1 ? "1 photo or file could not be copied: \(deviceName) stopped on it each time."
+                         : "\(pass.skipped.formatted()) photos or files could not be copied: \(deviceName) stopped on them each time.")
                 }
                 if pass.stoppedEarly || engine.hasFilesMissing || pass.skipped > 0 {
                     QuietButton(title: pass.stoppedEarly ? "Get the rest of the files" : "Look for photos and files again") { fetchFiles() }
@@ -421,11 +421,11 @@ private struct FinishedView: View {
                 QuietButton(title: "You are \(name). Change") { engine.pickReader(nil) }
             }
             if engine.unknown > 0, engine.whoToAsk.isEmpty {
-                Note("\(engine.unknown.formatted()) messages keep the name iPhone gave them, marked Unknown in the spreadsheet.")
+                Note("\(engine.unknown.formatted()) messages keep the name \(deviceName) gave them, marked Unknown in the spreadsheet.")
             }
             MissingNote(progress: engine.progress)
             if let read = engine.progress.readAt {
-                Note("Read from this iPhone on \(Date(timeIntervalSince1970: read).formatted(date: .abbreviated, time: .shortened)).")
+                Note("Read from this \(deviceName) on \(Date(timeIntervalSince1970: read).formatted(date: .abbreviated, time: .shortened)).")
             }
             DeleteButton(title: "Delete this export and start over", what: engine.countText) { engine.clear() }
         } else {
@@ -433,8 +433,8 @@ private struct FinishedView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text(engine.progress.read > 0
-                 ? "iPhone handed over \(engine.progress.read.formatted()) messages, and none of them were filed under \(engine.chatName). Start again and pick the chat from Recent chats, or type its name exactly as Messages shows it."
-                 : "Shortcuts didn't hand over anything from this conversation. Check that you tapped Always Allow, and that Messages on this iPhone shows the conversation, then try again.")
+                 ? "\(deviceName) handed over \(engine.progress.read.formatted()) messages, and none of them were filed under \(engine.chatName). Start again and pick the chat from Recent chats, or type its name exactly as Messages shows it."
+                 : "Shortcuts didn't hand over anything from this conversation. Check that you tapped Always Allow, and that Messages on this \(deviceName) shows the conversation, then try again.")
                 .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             if !engine.lookalikes.isEmpty { LookalikesCard() }
             if let edge = engine.historyEdge { HistoryEdgeCard(edge: edge) }
@@ -603,7 +603,7 @@ private struct BalanceBar: View {
 /// iPhone asks whether the Shortcut may connect to 127.0.0.1, which reads like a website.
 /// It is this iPhone's own address for itself (LocalReceiver answers there only).
 struct LoopbackNotice: View {
-    static let text = "THIS APP DOES NOT CONNECT TO ANY OUTSIDE WEBSITE OR EVEN THE INTERNET AT ALL. 127.0.0.1 IS YOUR OWN PHONE'S ADDRESS FOR ITSELF. IT WILL ONLY WORK IF YOU SELECT ALLOW. THANKS!"
+    static let text = "THIS APP DOES NOT CONNECT TO ANY OUTSIDE WEBSITE OR EVEN THE INTERNET AT ALL. 127.0.0.1 IS YOUR OWN \(deviceName.uppercased())'S ADDRESS FOR ITSELF. IT WILL ONLY WORK IF YOU SELECT ALLOW. THANKS!"
     /// Over the start button: the same words, in bold and boxed, a size smaller so the
     /// button and the page above keep their room.
     var compact = false

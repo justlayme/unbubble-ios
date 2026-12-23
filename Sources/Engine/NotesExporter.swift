@@ -380,7 +380,7 @@ enum NotesExporter {
         if let last = record.lastCreated { rows.append(("Last note made", long.string(from: Date(timeIntervalSince1970: last)))) }
         rows.append(("Words", record.words.formatted()))
         // What is not in this file, so the count can be checked.
-        if record.missing > 0 { rows.append(("Not included", "\(record.missing.formatted()) notes iPhone listed but did not hand over")) }
+        if record.missing > 0 { rows.append(("Not included", "\(record.missing.formatted()) notes \(deviceName) listed but did not hand over")) }
         if record.unread > 0 { rows.append(("Unreadable", "\(record.unread.formatted()) notes came through with nothing in them")) }
         if record.blankCount > 0 { rows.append(("Without text", "\(record.blankCount.formatted()) notes came with a title only, as locked notes do")) }
         if record.attachmentCount > 0 { rows.append(("Attachments", "\(record.attachmentCount.formatted()) photos, drawings and files, which stay in Notes")) }
@@ -395,7 +395,7 @@ enum NotesExporter {
             line(value, Exporter.bodyFont, gap: 12)
         }
         y += 14
-        line("Exported by the Unbubble app from Notes on this iPhone, through Apple's Shortcuts.", .systemFont(ofSize: 9.5), gap: 0, color: .darkGray)
+        line("Exported by the Unbubble app from Notes on this \(deviceName), through Apple's Shortcuts.", .systemFont(ofSize: 9.5), gap: 0, color: .darkGray)
     }
 
     private static func footer(number: Int, of total: Int) {

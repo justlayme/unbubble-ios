@@ -8,7 +8,7 @@ of squares, a cyan mono kicker, a large headline, then the app or what it makes.
 leads with open source. No price words here (App Review Guideline 2.3.7): "free" is said in the
 description and the promotional text. Every person and message is made up.
 """
-import concurrent.futures, csv, html, os, random, subprocess, sys, tempfile
+import concurrent.futures, csv, hashlib, html, json, os, random, subprocess, sys, tempfile
 
 PHONE, PAD, OUT = (os.path.abspath(p) for p in sys.argv[1:4])
 FONTS = os.path.expanduser('~/aso-final/compose-unbubble/fonts')
@@ -17,7 +17,7 @@ os.makedirs(OUT, exist_ok=True)
 
 # name, kicker, headline, line, what it shows
 IPHONE = [
-    ('u01-open-source', 'No account · No ads · No computer', 'Open source<br>text export.', 'Save a whole conversation as a PDF or CSV, right on your iPhone.', ('screen', 'home')),
+    ('u01-open-source', 'No account · No tracking · No computer', 'Open source<br>text export.', 'Save a whole conversation as a PDF or CSV, right on your iPhone.', ('screen', 'home')),
     ('u02-pdf-csv', 'PDF / CSV / Photos', 'Save texts as<br>PDF or CSV.', 'Every date, time and sender, sent and received.', ('screen', 'finished')),
     ('u03-print', 'Print text messages', 'A printable record,<br>page by page.', 'Numbered messages and pages, ready to print from your iPhone.', ('pages', (1, 2))),
     ('u04-years', 'iMessage &amp; SMS', 'Years of texts,<br>read in one go.', 'One whole conversation, back to its first message.', ('screen', 'reading')),
@@ -27,7 +27,7 @@ IPHONE = [
     ('u08-notes', 'Notes to Markdown, PDF or CSV', 'Export your<br>notes too.', 'All of them at once, in their folders.', ('screen', 'notes-finished')),
 ]
 IPAD = [
-    ('i01-open-source', 'No account · No ads · No computer', 'Open source text export.', 'Save a whole conversation as a PDF or CSV, right on your iPad.', ('screen', 'home')),
+    ('i01-open-source', 'No account · No tracking · No computer', 'Open source text export.', 'Save a whole conversation as a PDF or CSV, right on your iPad.', ('screen', 'home')),
     ('i02-pdf-csv', 'PDF / CSV / Photos', 'Save texts as PDF or CSV.', 'Every date, time and sender, sent and received.', ('screen', 'finished')),
     ('i03-print', 'Print text messages', 'Printable, page by page.', 'Numbered messages and pages, with photos where they were sent.', ('pages', (1, 2))),
     ('i04-notes', 'Notes to Markdown, PDF or CSV', 'Export your notes too.', 'All of them at once, in their folders.', ('screen', 'notes-finished')),
@@ -63,6 +63,7 @@ def sheet(folder):
 
 
 def body(kind, what, folder, pages):
+    if kind == 'screen': assert os.path.isfile(f'{folder}/{what}.png'), what
     if kind == 'screen': return f'<div class="device"><img src="file://{folder}/{what}.png"></div>'
     if kind == 'pages': return ''.join(f'<img class="paper p{i}" src="file://{pages[n - 1]}">' for i, n in enumerate(what))
     if kind == 'page': return f'<img class="paper one" src="file://{pages[what - 1]}">'
@@ -105,6 +106,7 @@ def render(job):
     slide, pad, folder, pages = job
     w, h = (2064, 2752) if pad else (1320, 2868)
     out = os.path.join(OUT, slide[0] + '.png')
+    if os.path.exists(out): os.remove(out)
     with tempfile.TemporaryDirectory() as tmp:
         source = os.path.join(tmp, 'page.html')
         open(source, 'w').write(page(slide, pad, folder, pages))
@@ -124,3 +126,7 @@ if __name__ == '__main__':
         jobs += [(slide, pad, folder, pages) for slide in slides]
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         for out in pool.map(render, jobs): print(out)
+    # What submit-1.3.2.sh sends, in this order.
+    made = lambda slides: [[f'{s[0]}.png', hashlib.md5(open(os.path.join(OUT, f'{s[0]}.png'), 'rb').read()).hexdigest()] for s in slides]
+    if os.path.isdir(PHONE) and os.path.isdir(PAD):
+        json.dump({'iphone': made(IPHONE), 'ipad': made(IPAD)}, open(os.path.join(OUT, 'manifest.json'), 'w'), indent=1)

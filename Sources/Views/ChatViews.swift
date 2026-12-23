@@ -48,10 +48,10 @@ struct LookalikesCard: View {
         OfferCard(accent: .orange) {
             SmallLabel(text: "Not the whole chat?", color: .orange).accessibilityAddTraits(.isHeader)
             Text((count == 0 ? "Nothing" : "Only \(count.formatted()) \(count == 1 ? "message" : "messages")")
-                 + " came through as \(engine.chatName), of the \(engine.progress.read.formatted()) iPhone handed over.")
+                 + " came through as \(engine.chatName), of the \(engine.progress.read.formatted()) \(deviceName) handed over.")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("iPhone may file the rest under another name, number or email. If it's one of these, tap it and Unbubble goes back for those messages.")
+            Text("\(deviceName) may file the rest under another name, number or email. If it's one of these, tap it and Unbubble goes back for those messages.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             ForEach(engine.lookalikes) { match in
                 SecondaryButton(title: "\(match.name) (\(match.count.formatted()))", tint: .orange) { engine.answer(match, same: true) }
@@ -108,10 +108,10 @@ struct HistoryEdgeCard: View {
     var body: some View {
         OfferCard(accent: .orange) {
             SmallLabel(text: "Missing older messages?", color: .orange).accessibilityAddTraits(.isHeader)
-            Text("Nearly everything iPhone handed over is from \(edge.formatted(date: .abbreviated, time: .omitted)) on.")
+            Text("Nearly everything \(deviceName) handed over is from \(edge.formatted(date: .abbreviated, time: .omitted)) on.")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("It reads from the Messages search index, which takes hours or days to rebuild after an iOS update or on a new iPhone. Leave the phone charging on Wi-Fi overnight, then export again. If searching in Messages doesn't find your older texts either, it isn't done yet.")
+            Text("It reads from the Messages search index, which takes hours or days to rebuild after an iOS update or on a new \(deviceName). Leave the \(deviceName) charging on Wi-Fi overnight, then export again. If searching in Messages doesn't find your older texts either, it isn't done yet.")
                 .font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .contain)
@@ -158,14 +158,14 @@ struct MissingNote: View {
     private var lines: [String] {
         var lines: [String] = []
         if progress.unread > 0 {
-            lines.append("up to \(progress.unread == 1 ? "1 message" : "\(progress.unread.formatted()) messages") iPhone returned in a form that can't be read, counted across all chats")
+            lines.append("up to \(progress.unread == 1 ? "1 message" : "\(progress.unread.formatted()) messages") \(deviceName) returned in a form that can't be read, counted across all chats")
         }
         if !progress.gaps.isEmpty {
             lines.append("what Shortcuts failed to read from " + Exporter.gaps(progress.gaps))
         }
         if progress.capped > 0 {
-            lines.append(progress.capped == 1 ? "possibly some of 1 stretch too busy for iPhone to return whole"
-                         : "possibly some of \(progress.capped.formatted()) stretches too busy for iPhone to return whole")
+            lines.append(progress.capped == 1 ? "possibly some of 1 stretch too busy for \(deviceName) to return whole"
+                         : "possibly some of \(progress.capped.formatted()) stretches too busy for \(deviceName) to return whole")
         }
         return lines
     }
@@ -186,7 +186,7 @@ struct WaitingHint: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(engine.phase == .opening
                          ? "Nothing from Shortcuts yet. If it is asking you something, answer it there. Otherwise start the run again."
-                         : "Still waiting for Shortcuts. If iPhone is asking to allow something, open Shortcuts and tap Always Allow.")
+                         : "Still waiting for Shortcuts. If \(deviceName) is asking to allow something, open Shortcuts and tap Always Allow.")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                     QuietButton(title: "Open Shortcuts") { openURL(URL(string: "shortcuts://")!) }

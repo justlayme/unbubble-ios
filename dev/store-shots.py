@@ -41,8 +41,8 @@ def fixture():
             t += dt.timedelta(minutes=rng.randint(4, 110), seconds=rng.randint(0, 59))
             if t >= e2e.NOW: break
             msgs.append((t, rng.choice([ME, CHAT]), rng.choice(LINES), CHAT))
-    # A photo now and then, one of them in the first days so the PDF's first pages show it.
-    photos = set(rng.sample(range(200, len(msgs)), 180)) | {13}
+    # A photo now and then, and one early enough to stand whole on the PDF's second page.
+    photos = set(rng.sample(range(200, len(msgs)), 180)) | {4}
     return [(m[0], m[1], '' if i in photos else m[2], m[3]) for i, m in enumerate(msgs)], sorted(photos)
 
 

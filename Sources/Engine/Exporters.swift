@@ -25,7 +25,7 @@ enum Exporter {
         var errorDescription: String? {
             switch self {
             case .nothing: "There are no messages on those dates."
-            case .noSpace: "There isn't enough free space on this iPhone for the whole file. Free some space and try again."
+            case .noSpace: "There isn't enough free space on this \(deviceName) for the whole file. Free some space and try again."
             }
         }
     }
@@ -447,8 +447,8 @@ enum Exporter {
             ("Messages", "\(messages.count.formatted()) (\(sent.formatted()) sent, \(received.formatted()) received)"),
         ]
         if unknown > 0 {
-            let why = record.sides.oneName || record.oneSided == .oneName ? "iPhone signs both people's messages the same way"
-                : record.oneSided == .unclear ? "iPhone signs every message the same way" : "nothing on iPhone says which of the two people sent them"
+            let why = record.sides.oneName || record.oneSided == .oneName ? "\(deviceName) signs both people's messages the same way"
+                : record.oneSided == .unclear ? "\(deviceName) signs every message the same way" : "nothing on \(deviceName) says which of the two people sent them"
             rows.append(("Sender unknown", "\(unknown.formatted()) messages: \(why)"))
         }
         if record.oneSided == .mixed { rows.append(("Senders", "Some may be wrong: most reactions answer a message by the same person")) }
@@ -459,10 +459,10 @@ enum Exporter {
         if let stopped = record.stoppedAt { rows.append(("Read back to", "\(long.string(from: stopped)), where the export was stopped; anything older is not in this file")) }
         if let name = record.owedName { rows.append(("Not included", "The newest messages filed under \(name), which were not read yet when the export was stopped")) }
         // What iOS handed over that is not in this file, so the count can be checked.
-        if record.unread > 0 { rows.append(("Not included", "Up to \(record.unread.formatted()) messages iPhone returned in a form that could not be read, counted across all chats")) }
+        if record.unread > 0 { rows.append(("Not included", "Up to \(record.unread.formatted()) messages \(deviceName) returned in a form that could not be read, counted across all chats")) }
         switch record.oneSided {
-        case .onlyMine: rows.append(("Not included", "The other person's messages: iPhone did not hand them over under this name"))
-        case .onlyTheirs: rows.append(("Not included", "The sent messages: iPhone did not hand them over under this name"))
+        case .onlyMine: rows.append(("Not included", "The other person's messages: \(deviceName) did not hand them over under this name"))
+        case .onlyTheirs: rows.append(("Not included", "The sent messages: \(deviceName) did not hand them over under this name"))
         default: break
         }
         if !record.gaps.isEmpty { rows.append(("Not read", gaps(record.gaps))) }
@@ -471,7 +471,7 @@ enum Exporter {
         if record.attachmentCount > 0 {
             let without = messages.indices.reduce(0) { $0 + max(0, messages[$1].attachmentsShown - (record.attachments[$1]?.count ?? 0)) }
             rows.append(("Photos and files", "\(record.attachmentCount.formatted()) saved"
-                + (without > 0 ? ". About \(without.formatted()) more are marked in the messages: not looked for yet, no longer on this iPhone, or not handed over" : "")))
+                + (without > 0 ? ". About \(without.formatted()) more are marked in the messages: not looked for yet, no longer on this \(deviceName), or not handed over" : "")))
         } else if shows > 0 {
             rows.append(("Photos and files", "Not in this file. About \(shows.formatted()) are marked in the messages"))
         }
@@ -479,7 +479,7 @@ enum Exporter {
         if let change = changes.last {
             let time = DateFormatter(); time.timeStyle = .short
             rows.append(("Clocks went back", changes.map { day.string(from: $0.to) }.joined(separator: "; ")
-                + ". iPhone gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later"))
+                + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later"))
         }
         rows.append(("Pages", pages.formatted()))
         if let read = record.readAt { rows.append(("Messages read on", long.string(from: read))) }
@@ -514,9 +514,9 @@ enum Exporter {
         y += 12
         // "Exported by the Unbubble app" is how Grey Mirror recognises this
         // file (`grey-mirror-unbubble-pdf.js`): keep those words first.
-        var notes = "Exported by the Unbubble app from Messages on this iPhone, through Apple's Shortcuts."
+        var notes = "Exported by the Unbubble app from Messages on this \(deviceName), through Apple's Shortcuts."
         notes += record.attachmentCount > 0
-            ? " Photos are shown in place, and the files iPhone handed over are listed by name."
+            ? " Photos are shown in place, and the files \(deviceName) handed over are listed by name."
             : " Messages without text are marked."
         notes += " The SHA-256 above is that of the CSV made from this same export, with the same photos and time zone: keep the two files together to check this record."
         line(notes, .systemFont(ofSize: 9.5), gap: 0, color: .darkGray)

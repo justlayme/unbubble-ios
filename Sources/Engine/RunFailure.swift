@@ -33,9 +33,9 @@ struct RunFailure: Equatable, Sendable {
 
     func text(shortcut: String) -> String {
         switch kind {
-        case .missing: "Shortcuts couldn't find \(shortcut). Add it, then try again. If Shortcuts shows it twice, delete both first: iPhone runs neither."
-        case .sharingOff: "iPhone stops a Shortcut that reads more than a few notes until you allow it. Open Settings > Apps > Shortcuts > Advanced and turn on Allow Sharing Large Amounts of Data, then try again. You can turn it off afterwards."
-        case .refused: "iPhone didn't let the Shortcut go on. Try again, and tap Always Allow whenever it asks."
+        case .missing: "Shortcuts couldn't find \(shortcut). Add it, then try again. If Shortcuts shows it twice, delete both first: \(deviceName) runs neither."
+        case .sharingOff: "\(deviceName) stops a Shortcut that reads more than a few notes until you allow it. Open Settings > Apps > Shortcuts > Advanced and turn on Allow Sharing Large Amounts of Data, then try again. You can turn it off afterwards."
+        case .refused: "\(deviceName) didn't let the Shortcut go on. Try again, and tap Always Allow whenever it asks."
         case .lost: "Shortcuts lost touch with Unbubble before the end."
         case .other: message.isEmpty ? "Shortcuts stopped before the end." : "Shortcuts stopped: \(message)"
         }

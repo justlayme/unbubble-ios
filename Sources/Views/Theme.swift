@@ -191,5 +191,11 @@ struct OfferCard<Content: View>: View {
     }
 }
 
-/// What the reader is holding, for lines that say where their messages stay.
-@MainActor let deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+/// What the app is running on, as its sentences call it.
+let deviceName: String = {
+    var system = utsname()
+    uname(&system)
+    let machine = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine
+    return model.hasPrefix("iPad") ? "iPad" : "iPhone"
+}()
