@@ -68,13 +68,14 @@ struct Note: View {
     }
 }
 
-/// Side by side, or one above the other at the accessibility text sizes.
+/// Side by side, or one above the other at the accessibility text sizes. The numbers stay on
+/// one line when a long name wraps above its own.
 struct Figures: View {
     let items: [(label: String, value: String)]
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout())
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .bottom))
         layout {
             ForEach(items, id: \.label) { item in
                 VStack(alignment: .leading, spacing: 2) {
@@ -142,7 +143,7 @@ struct StartBar: View {
             if showsNotice { LoopbackNotice(compact: compactNotice) }
             Group {
                 if let setting { Text(setting) }
-                if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble,\u{00A0}top\u{00A0}left.") }
+                if isFirst { Text("First time: tap Add Shortcut, then ◀\u{00A0}Unbubble, top\u{00A0}left.") }
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
