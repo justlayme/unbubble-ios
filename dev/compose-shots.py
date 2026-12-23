@@ -29,7 +29,7 @@ IPHONE = [
 IPAD = [
     ('i01-open-source', 'No account · No ads · No computer', 'Open source text export.', 'Save a whole conversation as a PDF or CSV, right on your iPad.', ('screen', 'home')),
     ('i02-pdf-csv', 'PDF / CSV / Photos', 'Save texts as PDF or CSV.', 'Every date, time and sender, sent and received.', ('screen', 'finished')),
-    ('i03-print', 'Print text messages', 'A printable record, page by page.', 'Numbered messages and pages, with photos where they were sent.', ('pages', (1, 2))),
+    ('i03-print', 'Print text messages', 'Printable, page by page.', 'Numbered messages and pages, with photos where they were sent.', ('pages', (1, 2))),
     ('i04-notes', 'Notes to Markdown, PDF or CSV', 'Export your notes too.', 'All of them at once, in their folders.', ('screen', 'notes-finished')),
 ]
 
@@ -72,7 +72,7 @@ def body(kind, what, folder, pages):
 def page(slide, pad, folder, pages):
     name, kicker, title, line, (kind, what) = slide
     w, h = (2064, 2752) if pad else (1320, 2868)
-    s = dict(left=150, top=150, kick=44, head=132, sub=58, art=690, device=1560, radius=54) if pad else \
+    s = dict(left=150, top=150, kick=44, head=132, sub=58, art=660, device=1800, radius=54) if pad else \
         dict(left=96, top=152, kick=37, head=124, sub=52, art=850, device=1044, radius=96)
     return f'''<!doctype html><meta charset="utf-8"><style>
 @font-face {{ font-family: Geist; src: url(file://{FONTS}/geist-sans-latin-var.woff2); font-weight: 100 900; }}
@@ -88,7 +88,7 @@ p {{ font-size: {s['sub']}px; line-height: 1.32; color: #B9B5AB; margin: 0; text
   overflow: hidden; border: 3px solid rgba(228,223,210,.26); background: #050607; box-shadow: 0 0 120px rgba(34,211,238,.20); }}
 .device img {{ display: block; width: 100%; }}
 .paper {{ position: absolute; background: #fff; box-shadow: 0 30px 90px rgba(0,0,0,.65); }}
-.one {{ left: 96px; width: 1128px; top: {s['art'] + 20}px; }}
+.one {{ left: 96px; width: 1480px; top: {s['art'] + 20}px; }}
 .p0 {{ left: {130 if pad else 70}px; top: {s['art'] + 40}px; width: {1080 if pad else 880}px; transform: rotate(-3deg); }}
 .p1 {{ right: {130 if pad else 60}px; top: {s['art'] + (470 if pad else 640)}px; width: {1080 if pad else 880}px; transform: rotate(2.4deg); }}
 .sheet {{ position: absolute; left: 60px; right: 60px; top: {s['art'] + 10}px; background: #fff; border-radius: 28px; overflow: hidden; color: #1b1b1d; font-size: 31px; }}
