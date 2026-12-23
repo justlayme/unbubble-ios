@@ -160,7 +160,7 @@ final class ExportEngine {
     }()
     private static var recordsURL: URL { folder.appending(path: "messages.jsonl") }
     private static var savedFilesURL: URL { folder.appending(path: "attachments.jsonl") }
-    private static var progressURL: URL { folder.appending(path: "progress.json") }
+    @ObservationIgnored private var store = ProgressStore(folder: ExportEngine.folder)
     nonisolated static var attachmentsFolder: URL { folder.appending(path: "attachments", directoryHint: .isDirectory) }
 
     var sides: Sides { progress.sides }
@@ -212,8 +212,7 @@ final class ExportEngine {
         shortcutAdded = UserDefaults.standard.bool(forKey: Self.addedKey)
         pageOpened = UserDefaults.standard.bool(forKey: Self.addedKey + ".opened")
         TemporaryFiles.sweep()
-        if let data = try? Data(contentsOf: Self.progressURL),
-           let saved = try? JSONDecoder().decode(ExportProgress.self, from: data) {
+        if let saved = store.load() {
             progress = saved
             phase = saved.finished && !isFetchingFiles ? .finished : (saved.read > 0 ? .paused : .idle)
             if !saved.finished { preloadStored() }
@@ -600,9 +599,10 @@ final class ExportEngine {
         run.finish()
         try? stream?.close()
         stream = nil
-        for url in [Self.recordsURL, Self.savedFilesURL, Self.progressURL, Self.attachmentsFolder] {
+        for url in [Self.recordsURL, Self.savedFilesURL, Self.attachmentsFolder] {
             try? FileManager.default.removeItem(at: url)
         }
+        store.clear()
         TemporaryFiles.empty(TemporaryFiles.messages)
         stored.removeAll()
         preload?.cancel()
@@ -1333,11 +1333,7 @@ final class ExportEngine {
 
     // MARK: Files
 
-    private func save() {
-        if let data = try? JSONEncoder().encode(progress) {
-            try? data.write(to: Self.progressURL, options: [.atomic, .completeFileProtectionUnlessOpen])
-        }
-    }
+    private func save() { store.save(progress) }
 
     private func readMessages() throws -> [ExportedMessage] {
         try? stream?.synchronize()

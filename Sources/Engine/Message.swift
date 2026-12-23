@@ -56,6 +56,29 @@ struct FilePass: Codable, Sendable {
     /// on when it isn't the chat's own, and the names still to go.
     var name: String?
     var names: [String]?
+    /// Which plan the windows are, for `ProgressStore`, which keeps them in a file of their own.
+    var plan = UUID().uuidString
+
+    init(windows: [Window]) { self.windows = windows }
+
+    /// A pass written by an earlier version has no plan of its own to name.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        windows = try values.decode([Window].self, forKey: .windows)
+        index = try values.decode(Int.self, forKey: .index)
+        tries = try values.decode(Int.self, forKey: .tries)
+        skipped = try values.decode(Int.self, forKey: .skipped)
+        saved = try values.decode(Int.self, forKey: .saved)
+        bytes = try values.decode(Int.self, forKey: .bytes)
+        runBytes = try values.decode(Int.self, forKey: .runBytes)
+        runWindows = try values.decode(Int.self, forKey: .runWindows)
+        stoppedEarly = try values.decode(Bool.self, forKey: .stoppedEarly)
+        savedHere = try values.decodeIfPresent(Int.self, forKey: .savedHere)
+        deadInRow = try values.decodeIfPresent(Int.self, forKey: .deadInRow)
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        names = try values.decodeIfPresent([String].self, forKey: .names)
+        plan = try values.decodeIfPresent(String.self, forKey: .plan) ?? UUID().uuidString
+    }
 
     var isDone: Bool { index >= windows.count }
 

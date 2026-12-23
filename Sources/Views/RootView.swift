@@ -184,6 +184,8 @@ private struct HomeView: View {
             .accessibilityAddTraits(.isHeader)
         Text("Export a whole conversation as a printable PDF or a spreadsheet, with every date and time. No computer, and it all stays on your iPhone.")
             .foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+        Text("Open source, with no subscription, no account and no ads.")
+            .fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
         if canExportOnThisIOS { steps } else { needsUpdate }
     }
@@ -232,11 +234,17 @@ private struct HomeView: View {
 /// Where to read more. Opened in Safari: Unbubble itself makes no internet connection.
 struct HelpLinks: View {
     var body: some View {
-        HStack(spacing: 24) {
-            Link(destination: URL(string: "https://thegreymirror.com/grey-mirror/unbubble")!) { FootnoteLabel(text: "Help") }
-            Link(destination: URL(string: "https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md")!) { FootnoteLabel(text: "Privacy") }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 24) { links }
+            VStack(alignment: .leading, spacing: 0) { links }
         }
         .font(.footnote).foregroundStyle(Theme.soft)
+    }
+
+    @ViewBuilder private var links: some View {
+        Link(destination: URL(string: "https://thegreymirror.com/grey-mirror/unbubble")!) { FootnoteLabel(text: "Help") }
+        Link(destination: URL(string: "https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md")!) { FootnoteLabel(text: "Privacy") }
+        Link(destination: URL(string: "https://github.com/justlayme/unbubble")!) { FootnoteLabel(text: "Source code") }
     }
 }
 
