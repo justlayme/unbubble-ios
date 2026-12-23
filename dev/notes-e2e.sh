@@ -1,9 +1,12 @@
 #!/bin/zsh
 # Plays Notes Export 2's requests at the Simulator app (shares the Mac's loopback).
+# Usage: dev/notes-e2e.sh <simulator udid> [path to a Debug Unbubble.app]
 set -u
-cd ~/unbubble-ios-notes
-SIM=$(cat build/ub-sim-udid); APP=build/dd/Build/Products/Debug-iphonesimulator/Unbubble.app; ID=me.justlay.unbubble
-OUT=/tmp/ub-notes-e2e; rm -rf $OUT; mkdir -p $OUT
+cd ${0:A:h}/..
+[ $# -ge 1 ] || { echo "usage: dev/notes-e2e.sh <simulator udid> [path to Unbubble.app]"; exit 2; }
+SIM=$1; APP=${2:-build/dd/Build/Products/Debug-iphonesimulator/Unbubble.app}; ID=me.justlay.unbubble
+[ -d "$APP" ] || { echo "no app at $APP: build it first"; exit 2; }
+OUT=${TMPDIR:-/tmp}/ub-notes-e2e; rm -rf $OUT; mkdir -p $OUT
 xcrun simctl boot $SIM 2>/dev/null; xcrun simctl bootstatus $SIM -b >/dev/null
 xcrun simctl install $SIM $APP
 xcrun simctl terminate $SIM $ID 2>/dev/null
