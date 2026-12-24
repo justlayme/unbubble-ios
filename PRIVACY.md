@@ -14,7 +14,7 @@ Unbubble exports a conversation from Messages, or your notes from Notes, on your
 
 **Where your messages and notes go.** Nowhere. Unbubble has no server and no account. It does not collect, send or sell anything, and it contains no analytics, advertising or tracking code. Each export stays in the app's private storage on your iPhone and is left out of iCloud and computer backups.
 
-**Sharing a file.** A PDF, CSV, zip or Markdown zip leaves the app only when you choose where to send it, using Apple's share sheet. What happens to it after that is up to you and wherever you send it.
+**Sharing a file.** A PDF, CSV, text file, web page, JSON, zip or Markdown zip leaves the app only when you choose where to send it, using Apple's share sheet. What happens to it after that is up to you and wherever you send it. Copy as text puts the messages on this iPhone's clipboard, where other apps you paste into can read them; they are not handed to your other devices. A web page Unbubble makes holds everything it needs and fetches nothing.
 
 **Deleting.** "Delete this export and start over" and "Delete this notes export and start over" remove that export and every file made from it from the app. Deleting the app removes everything it stored.
 

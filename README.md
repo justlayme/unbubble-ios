@@ -26,9 +26,11 @@ Every message in an export knows how its side is known: a contact match, picked 
 
 ### How a file is made
 
-A finished read becomes one `ExportDocument`: the messages with their numbers, who sent each and how that is known, the people, what is missing, and how the file is wanted (`ExportOptions`). Every exporter reads that and nothing else. `TranscriptPDF` measures, breaks into pages and draws in three separate steps.
+A finished read becomes one `ExportDocument`: the messages with their numbers, who sent each and how that is known, the people, what is missing, and how the file is wanted (`ExportOptions`). Every exporter reads that and nothing else. `TranscriptPDF` measures, breaks into pages and draws in three separate steps, in two layouts, with the cover, volume and last pages in `RecordPages`. `TextFiles` writes the text, web page, JSON and Copy. What a file says about itself (counts, gaps, people, what a SHA-256 can and can't show) is written once, in `RecordFacts`.
 
-An untouched `ExportOptions` gives the same files the app has always made. The Grey Mirror knows Unbubble's CSV by its exact eight columns, and the PDF by the wording of its cover and message lines, so anything new is off until someone picks it, and "Open in The Grey Mirror" always makes the usual CSV.
+An untouched `ExportOptions` gives the same files the app has always made. The Grey Mirror knows Unbubble's CSV by its exact eight columns, and the PDF by the wording of its cover and message lines, so anything new is off until someone picks it. The one exception is the paper: until one is picked, a PDF is Letter where that is what printers hold, and A4 elsewhere (`ExportOptions.first`). "Open in The Grey Mirror" always makes the usual CSV.
+
+Every PDF also has an outline by month, and its web and email addresses can be tapped. iOS writes Arabic, Persian, Urdu, Hindi, Thai and similar scripts into a PDF as parts of letters, which can't be searched; `PDFText` draws those as shapes, each stored once, with the real letters over them, transparent. An emoji with a skin tone, or one made of several, is found by its first part only.
 
 `ExportLog` writes down how an export was made, beside it and on the phone only: versions, each stretch read, what was asked for again or passed over, names joined, and files made with their SHA-256. It has names in it and no message text. An export begun before 1.4 says that its log starts later.
 
@@ -50,7 +52,8 @@ Notes works the same way, simpler: the app listens on `127.0.0.1:47822` and runs
 
 ## Output
 
-- **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, and photos. The cover also says what is not in it, and prints the SHA-256 of the CSV of the same messages, so anyone with that file can check it.
+- **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, and photos. The cover also says what is not in it, and prints the SHA-256 of the CSV of the same messages, so anyone with that file can check it. `ExportOptions` also has a bubbles layout; Letter, A4 and Legal; black and white; four text sizes; a table of the people; who prepared it, the case and the exhibit; Bates labels; a short document ID on each page and a last page on how to check the file; photos at the end, tied to their message numbers; and long records in volumes, zipped with their CSV and a `Manifest.txt` of SHA-256 sums that `shasum -a 256 -c` reads.
+- **Text, web page, JSON:** the same facts and messages. The web page is one file with its photos inside, and is told to fetch nothing; with more than 300 photos it is a zip with a folder of them. JSON is `unbubble.messages`, version 1. **Copy as text** puts the messages on this iPhone's own clipboard.
 - **CSV:** timestamp with zone, date, time, sender, direction (Sent, Received or Unknown), type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped. `ExportOptions.moreColumns` adds, after those: message number, sender as given, side basis, contact detail and where it came from, type as given, and attachment names, with stricter escaping, and a column guide in the zip.
 - **CSV with attachments:** a zip of the CSV and a folder of the conversation's files.
 - **Notes:** a zip of Markdown files, one per note in a folder per Notes folder, with title and dates in front matter; a PDF with a cover page and the SHA-256 of the CSV; or a CSV with one row per note. Photos, drawings and files inside notes stay in Notes.
