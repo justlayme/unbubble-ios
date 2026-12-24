@@ -52,6 +52,22 @@ A redaction is a decision, applied each time a file is made. `Redactor` goes ove
 
 Names the reader gives are used in files only when they ask for it. Such a file says what Messages calls each of them, and the spreadsheet keeps to Messages' names always.
 
+Before a file is made that leaves something out, the app shows once, after each change, how those messages will read in it (`RedactionReview`). It is taken from the same document as the file, and the words that were to go are looked for once more in its text, its names and its file names.
+
+### Excerpts, and several chats at once
+
+A file can hold only the bookmarked messages, or only what a search found, with up to ten messages around each (`Excerpt`). It says so on its first page, in every other format, in its name and in the log, with how many messages the whole chat has, and each message keeps its number in the whole chat. An excerpt is never carried over to the next file. A message that is redacted is not among those a search finds in a file, since being there would say what is under the mark.
+
+`SeveralChats` puts several saved chats into one zip: a file for each, `Index.pdf` and `Index.csv` with the dates, counts and what is missing, and `manifest.sha256`, which Check an export reads. A chat that isn't open is made from its folder by `SavedChat`, which gives the same file as opening it and changes nothing there but its log. One that can't be made, because it is half read or its redactions can't be read, is named in the index with the reason.
+
+### The lock
+
+`AppLock` is off until it is turned on. It asks for Face ID, Touch ID or the passcode when the app comes back, after a time that can be chosen, and covers the app in the app switcher. The cover is a window of its own over every sheet (`LockWindow`). It never shuts while a chat is being read, as Shortcuts brings the app back again and again by itself, and a phone whose passcode was taken away opens it, so nobody is kept from their own chats. It is a door and not encryption: the files have iOS's own protection either way.
+
+### Siri and Shortcuts
+
+`ChatIntents` has two actions: **Open Chat**, and **Export Last Chat**, which hands the file to the next action, without what was redacted. With the lock on, Shortcuts is told no names, and exporting opens the app and asks first. They have nothing to do with the Shortcut that reads Messages.
+
 ### The evidence package and its check
 
 `Exporter.package` writes one zip: the PDF, the CSV, JSON, a column guide, the attachments, the export log, a page on what is there and how to check it, `manifest.json` (what each file is) and, last, `manifest.sha256`, which lists every other file as `sha256sum -c` and `shasum -a 256 -c` read it. `ZipFile` writes and reads zips a piece at a time, with sizes past 4 GB, and works out each SHA-256 from the bytes as they go in, so a package takes no more memory than its largest page. The app shows the SHA-256 of `manifest.sha256` itself, to be written down apart from the package: whoever changes a file can make a new list to go with it, but not one with the old number. The result also says how many photos and files went in, and how many the messages show that did not. A PDF zipped with its CSV and `Manifest.txt` gives the SHA-256 of that list the same way.
@@ -68,7 +84,7 @@ The short way is one tap: a row on the finished screen makes the usual file and 
 
 **See it first, and choose more** (`ExportView`) has every choice there is, kept for the next time, and four sets to start from: Simple, For court, For a spreadsheet, Everything (`ExportOptions.Preset`). Its preview (`ExportPreview`) comes out of the same code as the file: a PDF's first and last pages and its page count, a spreadsheet's first rows, the top of a text file or web page. It is made off the main thread and starts over when a choice changes. A PDF can go straight to a printer, and the messages can be copied as text.
 
-**People** says who is who and how that is known, lets the reader say which one they are, and takes a number or email, typed or from Apple's own contact picker, which needs no access to Contacts. Each keeps where it came from (`PersonEntry`). **Storage** (`StorageUse`) shows what each kind of thing, and each chat, takes up and deletes it. **Saved chats** (`LibraryView`) lists the chats and searches all of them, beside the open one in a wide iPad window. **Read and search this chat** (`ReaderView`) shows the messages as bubbles, with bookmarks and what files leave out. A zip opened from Files goes to **Check an export**.
+**People** says who is who and how that is known, lets the reader say which one they are, and takes a number or email, typed or from Apple's own contact picker, which needs no access to Contacts. Each keeps where it came from (`PersonEntry`). **Storage** (`StorageUse`) shows what each kind of thing, and each chat, takes up and deletes it. **Saved chats** (`ChatList`) is the first screen once there is a chat: it searches all of them, a swipe pins, archives or deletes, and several can be picked to be exported, filed or deleted together. In a wide iPad window it stands beside the open chat, which can be read there or made into files; the two are plain views side by side, with no navigation stack to swap. **Read and search this chat** (`ReaderView`) shows the messages as bubbles, with bookmarks and what files leave out. A zip opened from Files goes to **Check an export**.
 
 `ChatReader` is what the reader's screen knows: rows, made a hundred at a time where the chat is being looked at and let go of again; the days (`ChatDays`), for the headers and a calendar whose busy days are brighter; and a search, gone through one result after another. The rows stand in Apple's own table (`ReaderTable`), which has the same few cells for a chat of any length. A tap on a message says when it was sent, which side it is on and how that is known, the sender as iOS gave it, and its number.
 
