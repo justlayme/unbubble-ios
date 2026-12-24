@@ -319,6 +319,8 @@ final class ExportEngine {
     /// Takes up a chat as its folder has it. Everything about the one before is gone by now.
     private func load() {
         let folder = folder
+        isShut = false
+        defer { isShut = progress.read == 0 && library[id]?.isShut == true }
         if let saved = store.load() ?? (library[id] == nil ? nil : ProgressStore.rebuilt(folder)) {
             progress = saved
             // A read that was finished before 1.5 and then taken further says so in its log.
@@ -339,6 +341,19 @@ final class ExportEngine {
         loadFiles()
         looked = Self.read([Int].self, lookedURL).map(Set.init)
         madeFiles = Self.read([Made].self, madeURL) ?? []
+    }
+
+    /// The chat is there, and its place could not be read: iOS can start the app while the phone is
+    /// locked. Nothing is written over it, and it is taken up once it can be read.
+    @ObservationIgnored private var isShut = false
+
+    private func openWhatWasShut() {
+        guard isShut, phase == .idle else { return }
+        library.rescan()
+        guard library[id]?.isShut == false else { return }
+        begin(id)
+        load()
+        receiver.allow(token: progress.token)
     }
 
     // MARK: The other chats
@@ -394,7 +409,7 @@ final class ExportEngine {
 
     /// The list says how far this chat has got.
     private func note() {
-        guard isSaved else { return }
+        guard isSaved, !isShut else { return }
         library.update(id, with: progress, files: savedFiles, isSaved: true)
         library.followIndex()
     }
@@ -1084,6 +1099,7 @@ final class ExportEngine {
             }
         case .active:
             endBackground()
+            openWhatWasShut()
             if cameBack {
                 receiver.refresh()
                 if relaunches { Task { await relaunch() } }
@@ -1846,7 +1862,7 @@ final class ExportEngine {
 
     // MARK: Files
 
-    private func save() { store.save(progress) }
+    private func save() { if !isShut { store.save(progress) } }
 
     private func readMessages() throws -> [ExportedMessage] {
         try? stream?.synchronize()

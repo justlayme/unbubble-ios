@@ -98,7 +98,7 @@ final class RedactionTests: XCTestCase {
         // The one made before has it all, and its number must not help anyone test a guess.
         var options = ExportOptions()
         options.format = .csv
-        let before = try await engine.file(options) { _ in }
+        let before = SHA256.hash(data: try Data(contentsOf: try await engine.file(options) { _ in }.url)).map { String(format: "%02x", $0) }.joined()
         // The search itself finds them where they are.
         for format in [ExportOptions.Format.pdf, .package] {
             options.format = format
@@ -107,7 +107,7 @@ final class RedactionTests: XCTestCase {
         }
         try await redact()
         var sums: [String] = [try Exporter.digest(try await wholeDocument())]
-        sums.append(SHA256.hash(data: try Data(contentsOf: before.url)).map { String(format: "%02x", $0) }.joined())
+        sums.append(before)
         for format in ExportOptions.Format.allCases {
             for layout in ExportOptions.Layout.allCases where layout == .transcript || format == .pdf {
                 options = ExportOptions()

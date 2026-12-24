@@ -159,6 +159,37 @@ final class ChatLibraryTests: XCTestCase {
         XCTAssertEqual(shut.entries.map(\.summary.messages), [40])
     }
 
+    /// iOS can start the app while the phone is locked: nothing is written over what can't be read.
+    func testAChatThatCannotBeReadYetIsLeftAlone() throws {
+        try leaveOldExport()
+        let id = try XCTUnwrap(library().entries.first?.id), place = root.appending(path: "\(id)/progress.json"), before = try Data(contentsOf: place)
+        for name in ["messages.jsonl", "progress.json"] { try files.setAttributes([.posixPermissions: 0], ofItemAtPath: root.appending(path: "\(id)/\(name)").path) }
+        try? files.removeItem(at: root.appending(path: "\(id)/summary.json"))
+        let engine = start()
+        XCTAssertEqual([engine.phase == .idle, engine.library.entries.first?.isShut], [true, true])
+        engine.close()
+        let again = start()
+        for name in ["messages.jsonl", "progress.json"] { try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: root.appending(path: "\(id)/\(name)").path) }
+        XCTAssertEqual(try Data(contentsOf: place), before)
+        engine.sceneChanged(to: .active)
+        again.library.rescan()
+        XCTAssertTrue(again.open(id))
+        XCTAssertEqual(again.messageCount, 40)
+    }
+
+    /// The one that was open comes back by itself once the phone is unlocked.
+    func testAShutChatOpensWithThePhone() throws {
+        try leaveOldExport()
+        let id = try XCTUnwrap(library().entries.first?.id), names = ["messages.jsonl", "progress.json"].map { root.appending(path: "\(id)/\($0)").path }
+        for name in names { try files.setAttributes([.posixPermissions: 0], ofItemAtPath: name) }
+        try? files.removeItem(at: root.appending(path: "\(id)/summary.json"))
+        let engine = start()
+        XCTAssertEqual([engine.id, "\(engine.messageCount)"], [id, "0"])
+        for name in names { try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: name) }
+        engine.sceneChanged(to: .active)
+        XCTAssertEqual([engine.phase == .finished, engine.messageCount == 40], [true, true])
+    }
+
     // MARK: Many chats
 
     private func phone(_ chat: String, days: Int = 30) -> MadeUpPhone {

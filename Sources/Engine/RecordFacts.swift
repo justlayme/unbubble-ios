@@ -130,7 +130,7 @@ extension ExportDocument {
                 + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later")
         }
         if let paging { add("Pages", paging.isCounted ? paging.pages.formatted() : Self.uncounted) }
-        if let first = record.firstReadAt { add("First read on", "\(long.string(from: first)). Newer messages were added since") }
+        if let first = record.firstReadAt { add("First read on", "\(long.string(from: first)). The chat was read again for newer messages since") }
         if let read = record.readAt { add("Messages read on", long.string(from: read)) }
         add("File made on", long.string(from: Date()))
         add("Time zone", zone.identifier)

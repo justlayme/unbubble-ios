@@ -367,7 +367,7 @@ private struct ReadingView: View {
             QuietButton(title: "Stop and keep these") { engine.stopFiles() }
         } else {
             if engine.hasExport {
-                QuietButton(title: engine.progress.isKept ? "Stop and keep the chat" : "Finish with these \(engine.messageCount.formatted())") { engine.finishNow() }
+                QuietButton(title: engine.progress.update != nil ? "Stop and keep the chat" : "Finish with these \(engine.messageCount.formatted())") { engine.finishNow() }
                 if engine.phase == .paused {
                     QuietButton(title: "Leave it for later") { engine.close() }
                         .accessibilityHint("Goes to the first screen. This chat waits under Saved chats.")

@@ -36,6 +36,22 @@ Every PDF also has an outline by month, and its web and email addresses can be t
 
 `ExportLog` writes down how an export was made, beside it and on the phone only: versions, each stretch read, what was asked for again or passed over, names joined, and files made with their SHA-256. It has names in it and no message text. An export begun before 1.4 says that its log starts later.
 
+### Many chats
+
+`ChatLibrary` keeps every chat that was read in a folder of its own under Application Support/chats, with the same files the one export of 1.4 and earlier had. That one is moved in with a single rename when the app starts: stopped at any moment, it is whole in the old place or the new one, and when it can't be moved it is used where it is. What the reader says about a chat (a name, a note, a folder, pinned, archived) is in `about.json` beside it. `summary.json` is only a copy of the counts, so that a list of 200 opens at once. `ExportEngine` is always about one of them; opening another pauses the read and keeps its place. A deleted chat is renamed out of sight, so it can be brought back until the app starts again.
+
+**Read newer messages** (`ExportProgress.beginUpdate`) asks for what has come since the last read, and for the two days before it, since messages reach a phone late. It only ever adds. One that is stopped leaves a stretch that is said on every file and can be gone back for. A scheduled message whose time has passed counts as sent only once it has been seen sent.
+
+`SearchIndex` holds the words of all chats in one SQLite file with iOS's own text search, and no whole message: results are read from the chats themselves. `TextFold` makes words alike across capitals, accents, width, Arabic vowel signs and spellings of alef, and gives Chinese, Japanese and Thai one word for each character, so they are found without spaces. The index follows each chat's file as it grows, and is made again when it is missing, damaged or from another version.
+
+### Bookmarks, names and redactions
+
+`Marks` (`marks.json` in the chat's folder) holds bookmarks, labels and redactions, each on a message known by its date, sender and text. None of them changes a stored message.
+
+A redaction is a decision, applied each time a file is made. `Redactor` goes over the `ExportRecord` before an `ExportDocument` is made of it, so no exporter, preview or copy ever has what was taken out: the words, a photo or file with its name and size, a reaction's quote of a redacted message, and the same words in names, case details and the log. A mark stands in each place, the counts are printed with the other facts, and the file's name says redacted. The SHA-256 of files made with other redactions is left out of the log that goes with this one, as it could be used to test a guess. When `marks.json` can't be read, no file is made. Words inside photos and files are not looked at, and the app says so.
+
+Names the reader gives are used in files only when they ask for it. Such a file says what Messages calls each of them, and the spreadsheet keeps to Messages' names always.
+
 ### The evidence package and its check
 
 `Exporter.package` writes one zip: the PDF, the CSV, JSON, a column guide, the attachments, the export log, a page on what is there and how to check it, `manifest.json` (what each file is) and, last, `manifest.sha256`, which lists every other file as `sha256sum -c` and `shasum -a 256 -c` read it. `ZipFile` writes and reads zips a piece at a time, with sizes past 4 GB, and works out each SHA-256 from the bytes as they go in, so a package takes no more memory than its largest page. The app shows the SHA-256 of `manifest.sha256` itself, to be written down apart from the package: whoever changes a file can make a new list to go with it, but not one with the old number. The result also says how many photos and files went in, and how many the messages show that did not. A PDF zipped with its CSV and `Manifest.txt` gives the SHA-256 of that list the same way.
@@ -52,7 +68,7 @@ The short way is one tap: a row on the finished screen makes the usual file and 
 
 **See it first, and choose more** (`ExportView`) has every choice there is, kept for the next time, and four sets to start from: Simple, For court, For a spreadsheet, Everything (`ExportOptions.Preset`). Its preview (`ExportPreview`) comes out of the same code as the file: a PDF's first and last pages and its page count, a spreadsheet's first rows, the top of a text file or web page. It is made off the main thread and starts over when a choice changes. A PDF can go straight to a printer, and the messages can be copied as text.
 
-**People** says who is who and how that is known, lets the reader say which one they are, and takes a number or email, typed or from Apple's own contact picker, which needs no access to Contacts. Each keeps where it came from (`PersonEntry`). **Storage** (`StorageUse`) shows what each kind of thing takes up and deletes it. A zip opened from Files goes to **Check an export**.
+**People** says who is who and how that is known, lets the reader say which one they are, and takes a number or email, typed or from Apple's own contact picker, which needs no access to Contacts. Each keeps where it came from (`PersonEntry`). **Storage** (`StorageUse`) shows what each kind of thing, and each chat, takes up and deletes it. **Saved chats** (`LibraryView`) lists the chats and searches all of them, beside the open one in a wide iPad window. **Read and search this chat** (`ReaderView`) shows the messages, with bookmarks and what files leave out. A zip opened from Files goes to **Check an export**.
 
 `Pages` holds the one sheet all of these share, since two that come up at once cancel each other.
 
