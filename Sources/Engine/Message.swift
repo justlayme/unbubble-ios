@@ -47,6 +47,21 @@ struct SavedAttachment: Codable, Sendable {
     let bytes: Int
     /// Since 1.4: the name iPhone gave it. `file` has the date before it.
     var name: String?
+    /// What it is called in this app's folder, when that isn't `file`.
+    var stored: String?
+
+    /// Where it is on this phone.
+    var url: URL { ExportEngine.attachmentsFolder.appending(path: stored ?? file) }
+
+    /// Under a name any computer can write down. Files saved before 1.4 can carry a tab or
+    /// another character with no shape, which no list of files can hold on one line.
+    var named: SavedAttachment {
+        let plain = Exporter.plainName(file)
+        guard plain != file else { return self }
+        var named = SavedAttachment(time: time, file: plain, bytes: bytes, name: name)
+        named.stored = stored ?? file
+        return named
+    }
 
     /// Its own name. Files saved before 1.4 are named by the date, their name, and sometimes
     /// six characters in front to tell two apart. Nil when iPhone gave none.
@@ -160,18 +175,22 @@ struct Stretch: Codable, Sendable, Equatable {
     var to: Double
 }
 
-/// A stretch that was left out, and of what.
+/// A stretch that was left out, of what, and by whose choice.
 struct SkippedStretch: Codable, Sendable, Equatable {
     enum What: String, Codable, Sendable {
         /// Messages the person exporting chose to pass over.
         case messages
-        /// Photos and files iPhone stopped on each time.
+        /// Photos and files, passed over by choice or because iPhone stopped on them each time.
         case files
     }
 
     let from: Double
     let to: Double
     let what: What
+    /// The person exporting said to go on without it. Messages are never passed over otherwise.
+    var byChoice: Bool?
+
+    var isByChoice: Bool { what == .messages || byChoice == true }
 }
 
 /// A number or email for one of the two people, beyond what the messages themselves carry.
@@ -272,6 +291,9 @@ struct ExportProgress: Codable, Sendable {
     var floorMs: Double?
     /// Set while only what was passed over is being read.
     var secondLook: SecondLook?
+    /// The time zones the phone was in while this chat was read. Its clock, and not the one a
+    /// file is made in, is what puts a message an hour early on the night clocks go back.
+    var zones: [String] = []
 
     init() {}
 
@@ -331,6 +353,7 @@ struct ExportProgress: Codable, Sendable {
         details = values.lenient(.details, [])
         floorMs = try values.decodeIfPresent(Double.self, forKey: .floorMs)
         secondLook = try values.decodeIfPresent(SecondLook.self, forKey: .secondLook)
+        zones = values.lenient(.zones, [])
     }
 
     /// Every name the chosen chat goes by.
@@ -378,7 +401,9 @@ struct ExportProgress: Codable, Sendable {
         return true
     }
 
-    var sides: Sides { Sides(labels: labels, names: names, own: own, beside: beside, picked: picked, confirmed: confirmed) }
+    var sides: Sides {
+        Sides(labels: labels, names: names, own: own, beside: beside, picked: picked, confirmed: confirmed, conversation: [chat] + recipients)
+    }
 }
 
 /// Whether the phone handed over its whole history. Find Messages answers from the
@@ -410,9 +435,12 @@ enum PhoneHistory {
         return start
     }
 
-    /// The edge, when the chat runs into it: its own messages start there or lie beyond.
-    static func edge(_ days: [String: Int], chat: [String: Int]) -> Date? {
+    /// The edge, when the chat runs into it: its own messages start there or lie beyond. A read
+    /// that was asked to stop at a day starts there anyway, so an edge right after that day
+    /// says nothing; one further on does.
+    static func edge(_ days: [String: Int], chat: [String: Int], floor: Date? = nil) -> Date? {
         guard let edge = edge(days) else { return nil }
+        if let floor, edge.timeIntervalSince(floor) < 4 * 86_400 { return nil }
         let soon = Exporter.fixed("yyyy-MM-dd").string(from: edge.addingTimeInterval(10 * 86_400))
         return chat.keys.contains { $0 <= soon } ? edge : nil
     }
@@ -452,6 +480,14 @@ struct ExportRecord: Sendable {
     /// Every name the chat was found under, and what the reader added.
     var names: [String] = []
     var details: [PersonDetail] = []
+    /// The day nearly all of the phone's messages begin on, when the chat runs into it and that
+    /// looks like a phone still putting its history in order (`PhoneHistory`).
+    var historyEdge: Date?
+    /// Where the phone was while the chat was read. Empty for a read from before that was kept.
+    var phoneZones: [TimeZone] = []
+    /// How many messages the whole read holds, the ones not sent yet among them.
+    var whole: Int?
+    var wholeCount: Int { whole ?? max(part?.total ?? 0, numbers?.max() ?? 0, messages.count) }
 
     struct Scheduled: Sendable {
         let message: ExportedMessage
@@ -487,6 +523,8 @@ struct ExportRecord: Sendable {
         var floor: Date?
         var names: [String] = []
         var details: [PersonDetail] = []
+        var historyEdge: Date?
+        var phoneZones: [TimeZone] = []
     }
 
     /// Reads the stored messages a line at a time, oldest first. Call off the main thread.
@@ -495,7 +533,7 @@ struct ExportRecord: Sendable {
         var saved: [SavedAttachment] = []
         let decoder = JSONDecoder()
         try? MessageFile.lines(in: source.attachmentsURL) { line in
-            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item) }
+            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item.named) }
         }
         // iPhone can hand over a photo and leave its message out: it gets a row of its own.
         let seconds = Set(messages.map { Int($0.time) })
@@ -520,6 +558,9 @@ struct ExportRecord: Sendable {
         record.floor = source.floor
         record.names = source.names
         record.details = source.details
+        record.historyEdge = source.historyEdge
+        record.phoneZones = source.phoneZones
+        record.whole = messages.count + pending.count
         record.senders = record.sharedNames()
         return record
     }
@@ -562,13 +603,15 @@ struct ExportRecord: Sendable {
         part.scheduled = scheduled.filter { days.contains($0.message.time) }
         part.stoppedAt = stoppedAt.flatMap { $0.timeIntervalSince1970 > start ? $0 : nil }
         part.floor = floor.flatMap { $0.timeIntervalSince1970 > start ? $0 : nil }
+        part.historyEdge = historyEdge.flatMap { $0.timeIntervalSince1970 >= start ? $0 : nil }
         guard part.messages.count != messages.count else { return part }
         part.numbers = numbers
         part.part = Part(from: Date(timeIntervalSince1970: start), to: Date(timeIntervalSince1970: end - 1), total: messages.count)
         return part
     }
 
-    /// A message's number in the whole chat, whatever this file holds of it.
+    /// A message's number in the whole chat as it has been read so far, whatever this file holds
+    /// of it. Reading a part that was missing gives the messages after it new ones.
     func number(_ index: Int) -> Int { numbers?[index] ?? index + 1 }
 
     /// With the messages still waiting to be sent in their place.
@@ -624,8 +667,25 @@ struct ExportRecord: Sendable {
 
     /// Nights in this file when the clocks went back and something was sent in the repeated
     /// hour. iPhone's Shortcuts gives both passes of it the first one's time (602 messages
-    /// over 275 such nights, not one with the second's; 2026-12-13).
-    func clockChanges(in zone: TimeZone = .current) -> [(from: Date, to: Date)] {
+    /// over 275 such nights, not one with the second's; 2026-12-13). It is the phone's own
+    /// clock that does this, whatever time zone the file is written in.
+    var clockChanges: [ClockChange] {
+        var found: [ClockChange] = []
+        for zone in phoneZones.isEmpty ? [TimeZone.current] : phoneZones {
+            for change in clockChanges(in: zone) where !found.contains(where: { $0.from == change.from && $0.to == change.to }) {
+                found.append(ClockChange(from: change.from, to: change.to, zone: zone))
+            }
+        }
+        return found.sorted { $0.from < $1.from }
+    }
+
+    struct ClockChange: Sendable, Equatable {
+        let from: Date
+        let to: Date
+        let zone: TimeZone
+    }
+
+    func clockChanges(in zone: TimeZone) -> [(from: Date, to: Date)] {
         guard let first = messages.first?.time, let last = messages.last?.time else { return [] }
         var found: [(from: Date, to: Date)] = []
         var day = Date(timeIntervalSince1970: first - 86_400)

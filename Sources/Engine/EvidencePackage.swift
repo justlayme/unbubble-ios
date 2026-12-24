@@ -25,7 +25,8 @@ extension Exporter {
         var format = "unbubble.package", version = 1
         var conversation: String
         var preparedBy, caseName, caseNumber, exhibit: String?
-        var madeWith, messagesReadAt: String?
+        /// The app and phone that made the package, and what read the messages.
+        var madeWith, messagesReadWith, messagesReadAt: String?
         var madeAt: String
         var timeZone: String
         var messages, firstMessageNumber, lastMessageNumber: Int
@@ -71,7 +72,7 @@ extension Exporter {
 
             var lost: [String] = [], seen: Set<String> = [], done = 0, reported = 0.0
             for (index, file) in saved where seen.insert(file.file).inserted {
-                let source = ExportEngine.attachmentsFolder.appending(path: file.file), item = document[index]
+                let source = file.url, item = document[index]
                 guard FileManager.default.isReadableFile(atPath: source.path) else { lost.append(file.file); continue }
                 let added = try zip.add(folder + PackageName.attachments + file.file, from: source, date: item.date, deflates: false) { count in
                     done += count
@@ -87,7 +88,7 @@ extension Exporter {
             func given(_ text: String) -> String? { text.isEmpty ? nil : text }
             let details = PackageDetails(
                 conversation: document.record.chat, preparedBy: given(options.exporter), caseName: given(options.caseName), caseNumber: given(options.caseNumber),
-                exhibit: given(options.exhibit), madeWith: document.madeWith, messagesReadAt: document.record.readAt.map(stamp.string), madeAt: stamp.string(from: now),
+                exhibit: given(options.exhibit), madeWith: document.madeWith, messagesReadWith: document.readWith, messagesReadAt: document.record.readAt.map(stamp.string), madeAt: stamp.string(from: now),
                 timeZone: document.zone.identifier, messages: document.count, firstMessageNumber: document[0].number,
                 lastMessageNumber: document[document.count - 1].number, pageLabels: options.bates.map { "\($0.label(page: 0)) to \($0.label(page: made.pages - 1))" },
                 files: files, couldNotBeRead: lost,

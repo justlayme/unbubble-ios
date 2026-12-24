@@ -141,7 +141,7 @@ struct TranscriptPDF {
         let box = isAppendix ? shotBox : CGSize(width: Self.pictureBox, height: Self.pictureBox)
         let pictures = document.options.attachments != .shown && !isAppendix ? [:] : document.record.attachments.mapValues { saved in
             saved.enumerated().compactMap { place, item -> Picture? in
-                let file = ExportEngine.attachmentsFolder.appending(path: item.file)
+                let file = item.url
                 return Self.pictureSize(file, in: box).map { Picture(url: file, size: $0, place: place) }
             }
         }

@@ -62,11 +62,26 @@ enum Exporter {
 
     static func base(_ document: ExportDocument) -> String {
         let record = document.record
-        let safe = record.chat.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.newlines)).joined(separator: " ").clipped(to: 150)
+        let safe = plainName(record.chat).clipped(to: 150)
         let day = fixed("yyyy-MM-dd", zone: document.zone)
         let from = record.messages.first.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
         let to = record.messages.last.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
         return "Unbubble - \(safe) - \(from) to \(to)"
+    }
+
+    /// A name every computer can save a file under and write on one line: without what a folder's
+    /// path is made of, and without characters that have no shape, or that turn the rest of the
+    /// line around so a file seems to be of another kind.
+    static func plainName(_ name: String) -> String {
+        var plain = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars {
+            switch scalar.value {
+            case 0...0x1F, 0x7F...0x9F, 0x2028, 0x2029, 0x202A...0x202E, 0x2066...0x2069: plain.append(" ")
+            case _ where "/\\:?%*|\"<>".unicodeScalars.contains(scalar): plain.append(" ")
+            default: plain.append(scalar)
+            }
+        }
+        return String(plain)
     }
 
     /// Where a preview writes: a finished file of the same name may be waiting to be shared.
@@ -192,7 +207,7 @@ enum Exporter {
         if document.options.moreColumns { try Data(columnGuide(document).utf8).write(to: folder.appending(path: "Column guide.txt")) }
         for saved in document.record.attachments.values.joined() {
             try Task.checkCancellation()
-            let source = ExportEngine.attachmentsFolder.appending(path: saved.file)
+            let source = saved.url
             let target = files.appending(path: saved.file)
             if (try? fileManager.linkItem(at: source, to: target)) == nil { try? fileManager.copyItem(at: source, to: target) }
         }
@@ -201,7 +216,7 @@ enum Exporter {
 
     /// What each column of the longer spreadsheet means, and what it can't say.
     static func columnGuide(_ document: ExportDocument) -> String {
-        let numbers = document.options.numbering == .wholeChat ? "the message's number in the whole chat" : "the message's place in this file, starting at 1"
+        let numbers = document.options.numbering == .wholeChat ? "the message's number in the whole chat, as far as that had been read when this file was made" : "the message's place in this file, starting at 1"
         let guide: [(String, String)] = [
             ("Timestamp", "The date and time as \(deviceName) gave it, with its distance from UTC."),
             ("Date, Time", "The same moment in the time zone \(document.zone.identifier)."),
@@ -219,7 +234,14 @@ enum Exporter {
             ("Attachment Names", "The name each file had, in the same order as Attachments. In the folder the date and time come first."),
         ]
         return "Column guide for Messages.csv\r\n\r\n" + guide.map { "\($0)\r\n    \($1)" }.joined(separator: "\r\n\r\n")
-            + "\r\n\r\nAn apostrophe stands in front of a cell a spreadsheet could run as a formula. Where a cell starts with one or more apostrophes and then =, +, -, @, a tab or a line break, take one apostrophe off to get the original.\r\n"
+            + missing(document) + "\r\n\r\nAn apostrophe stands in front of a cell a spreadsheet could run as a formula. Where a cell starts with one or more apostrophes and then =, +, -, @, a tab or a line break, take one apostrophe off to get the original.\r\n"
+    }
+
+    /// What the first page of a PDF says is not there, for a spreadsheet that has no first page.
+    private static func missing(_ document: ExportDocument) -> String {
+        let doubts = document.doubts
+        return "\r\n\r\nWhat is missing or not sure\r\n" + (doubts.isEmpty ? "    Nothing that Unbubble knows of."
+            : doubts.map { "    \($0.label): \($0.value)" }.joined(separator: "\r\n"))
     }
 
     /// A folder as one zip, made by iOS.
@@ -304,7 +326,7 @@ enum Exporter {
         }
         if let read = document.record.readAt { lines.append("Messages read on \(time.string(from: read))") }
         lines.append("Files made on \(time.string(from: Date()))")
-        if let made = document.madeWith { lines.append("Made with \(made)") }
+        for (label, value) in document.versions { lines.append("\(label) \(value)") }
         var sums: [String] = []
         for (url, what) in files {
             let sum = try fingerprint(of: url), bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0

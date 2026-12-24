@@ -120,15 +120,21 @@ extension Exporter {
         struct Missing: Encodable {
             let unreadable: Int, busyStretches: Int, scheduledLeftOut: Int, attachments: Int
             let notRead: [Span], skippedByChoice: [Span]
+            /// Stretches whose photos and files are not here: passed over, or given up on.
+            let photosSkippedByChoice: [Span], photosNotRead: [Span]
+            /// Nearly all of the phone's messages begin on this day, so older ones may be missing.
+            let phoneHistoryBegins: String?
             let readBackTo: String?, readFrom: String?, newestNotReadUnder: String?, oneSide: String?
         }
         struct Counts: Encodable { let messages, sent, received, unknown, reactions, stickers, scheduled, attachments: Int }
         let format = "unbubble.messages", version = 1
-        let conversation: String, exportedBy: String, madeWith: String?, preparedBy: String?, caseName: String?, caseNumber: String?, exhibit: String?
+        let conversation: String, exportedBy: String, messagesReadWith: String?, fileMadeWith: String?, preparedBy: String?, caseName: String?, caseNumber: String?, exhibit: String?
         let messagesReadAt: String?, fileMadeAt: String, timeZone: String
         let numbering: String
         let datesChosen: Span?
         let messagesInWholeChat: Int?
+        /// The zones the phone's own clock was set to while the chat was read.
+        let phoneTimeZones: [String]?
         let counts: Counts
         let people: [Person]
         let missing: Missing
@@ -184,11 +190,11 @@ extension Exporter {
         default: nil
         }
         return Head(
-            conversation: record.chat, exportedBy: "Unbubble", madeWith: document.madeWith, preparedBy: given(options.exporter),
+            conversation: record.chat, exportedBy: "Unbubble", messagesReadWith: document.readWith, fileMadeWith: document.madeWith, preparedBy: given(options.exporter),
             caseName: given(options.caseName), caseNumber: given(options.caseNumber), exhibit: given(options.exhibit),
             messagesReadAt: record.readAt.map(stamp.string), fileMadeAt: stamp.string(from: Date()), timeZone: document.zone.identifier,
             numbering: options.numbering == .wholeChat ? "whole chat" : "this file", datesChosen: document.filter.map { span($0.from, $0.to) },
-            messagesInWholeChat: document.filter?.total,
+            messagesInWholeChat: document.filter?.total, phoneTimeZones: record.phoneZones.isEmpty ? nil : record.phoneZones.map(\.identifier),
             counts: .init(messages: document.count, sent: counts.sent, received: counts.received, unknown: counts.unknown, reactions: counts.reactions,
                           stickers: counts.stickers, scheduled: counts.scheduled, attachments: counts.attachments),
             people: document.people.map { person in
@@ -200,12 +206,17 @@ extension Exporter {
             },
             missing: .init(unreadable: record.unread, busyStretches: record.capped, scheduledLeftOut: document.scheduledLeftOut, attachments: counts.attachmentsWithout,
                            notRead: document.gaps.map { span($0.from, $0.to) }, skippedByChoice: document.skipped.filter { $0.what == .messages }.map { span($0.from, $0.to) },
+                           photosSkippedByChoice: document.photosSkipped(byChoice: true).map { span($0.from, $0.to) },
+                           photosNotRead: document.photosSkipped(byChoice: false).map { span($0.from, $0.to) },
+                           phoneHistoryBegins: record.historyEdge.map(fixed("yyyy-MM-dd").string),
                            readBackTo: record.stoppedAt.map(stamp.string), readFrom: document.floor.map(stamp.string), newestNotReadUnder: record.owedName, oneSide: oneSide),
-            clocksWentBack: record.clockChanges(in: document.zone).map { span($0.from, $0.to) },
+            clocksWentBack: record.clockChanges.map { span($0.from, $0.to) },
             csvSHA256: fingerprint,
             about: [
                 "side": "\(deviceName) does not say which messages are its owner's. howKnown says how Unbubble worked each one out.",
                 "timestamp": "As \(deviceName) gave it, with its distance from UTC.",
+                "clocksWentBack": "Hours the phone's own clock repeated, on phoneTimeZones. Messages in them carry the earlier time and may have been sent an hour later.",
+                "numberInWholeChat": "Counted through the chat as far as it had been read when this file was made. Reading a part that was missing changes it.",
                 "csvSHA256": "The SHA-256 of the CSV made from this same export with the same choices. " + ExportDocument.hashMeaning,
             ])
     }
@@ -273,7 +284,7 @@ extension Exporter {
     /// it was taken, which the original holds: nobody asked for that to be passed on.
     private static func picture(_ file: SavedAttachment) -> Data? {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1_280]
-        guard let source = CGImageSourceCreateWithURL(ExportEngine.attachmentsFolder.appending(path: file.file) as CFURL, nil),
+        guard let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let data = NSMutableData()
         guard let target = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }

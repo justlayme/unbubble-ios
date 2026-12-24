@@ -341,7 +341,7 @@ final class ExportEngine {
     func skipStretch() async {
         guard let stretch = skippable else { return }
         if var pass = progress.files {
-            progress.skipped.append(SkippedStretch(from: stretch.from, to: stretch.to, what: .files))
+            progress.skipped.append(SkippedStretch(from: stretch.from, to: stretch.to, what: .files, byChoice: true))
             pass.index += 1
             pass.skipped += 1
             pass.tries = 0
@@ -511,7 +511,8 @@ final class ExportEngine {
         let own = progress.own.union(progress.labels.keys.filter { sides.side(of: $0) == .me })
         lookalikes = messageCount < 20 ? others.lookalikes(names: progress.names, own: own, refused: Set(progress.refused)) : []
         let readAt = progress.readAt ?? Date().timeIntervalSince1970
-        let phone = progress.isWhole && progress.floorMs == nil ? progress.phone : [:], days = progress.days, url = Self.recordsURL, export = export
+        let phone = progress.isWhole ? progress.phone : [:], days = progress.days, url = Self.recordsURL, export = export
+        let floor = progress.floorMs.map { Date(timeIntervalSince1970: $0 / 1000) }
         try? stream?.synchronize()
         let found = await Task.detached(priority: .userInitiated) {
             var shown = 0
@@ -523,7 +524,7 @@ final class ExportEngine {
                 shown += message.attachmentsShown
                 reader.add(message, sides.side(of: message.label))
             }
-            return (edge: PhoneHistory.edge(phone, chat: days), shown: shown, quotes: reader.quotes, kinds: kinds)
+            return (edge: PhoneHistory.edge(phone, chat: days, floor: floor), shown: shown, quotes: reader.quotes, kinds: kinds)
         }.value
         guard phase == .finished, export == self.export else { return }
         historyEdge = found.edge
@@ -977,6 +978,8 @@ final class ExportEngine {
         }
         log.add(.init(.run, versions: ExportLog.versions(shortcut: body["shortcutVersion"].map { "\($0)" })))
         if progress.files != nil { return await beginFiles() }
+        let zone = TimeZone.current.identifier
+        if !progress.zones.contains(zone) { progress.zones.append(zone) }
         if progress.endMs == 0 {
             // Not the newest date Recent chats saw: that Find stops at 50 messages, and not
             // always the newest 50, so a chat could lose up to a month at its top.
@@ -1496,7 +1499,7 @@ final class ExportEngine {
         // A stretch gone over again sends its files again, and two photos of one name and
         // second are told apart by size.
         let second = Int(date.timeIntervalSince1970)
-        if files[second]?.contains(where: { $0.bytes == bytes && $0.file.hasSuffix(name) }) == true { return ok }
+        if files[second]?.contains(where: { $0.bytes == bytes && Exporter.plainName($0.file).hasSuffix(name) }) == true { return ok }
         let target = folder.appending(path: name)
         // On a Mac or a PC, "IMG.jpg" and "img.jpg" can't be in one folder: one would replace the other.
         let isTaken = FileManager.default.fileExists(atPath: target.path) || files[second]?.contains { $0.file.lowercased() == name.lowercased() } == true
@@ -1542,8 +1545,7 @@ final class ExportEngine {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let safe = original.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>\n\r")).joined(separator: " ")
-            .trimmingCharacters(in: .whitespaces)
+        let safe = Exporter.plainName(original).trimmingCharacters(in: .whitespaces)
         // The end of a long name is kept: it says what kind of file it is.
         var name = String(safe.suffix(120))
         while name.utf16.count > 200 { name.removeFirst() }
@@ -1576,7 +1578,8 @@ final class ExportEngine {
                                    stoppedAt: progress.isCut ? Date(timeIntervalSince1970: progress.endMs / 1000) : nil,
                                    readAt: progress.readAt.map(Date.init(timeIntervalSince1970:)), owedName: owedName,
                                    skipped: progress.skipped, floor: progress.floorMs.map { Date(timeIntervalSince1970: $0 / 1000) },
-                                   names: progress.names, details: progress.details)
+                                   names: progress.names, details: progress.details, historyEdge: historyEdge,
+                                   phoneZones: progress.zones.compactMap(TimeZone.init(identifier:)))
     }
 
     /// The finished read, read from disk off the main thread.
@@ -1590,8 +1593,8 @@ final class ExportEngine {
     /// The finished read as a file is made from it.
     func document(_ options: ExportOptions) async throws -> ExportDocument {
         let record = try await record()
-        let url = log.url
-        return await Task.detached(priority: .userInitiated) { ExportDocument(record, options: options, log: ExportLog.entries(url)) }.value
+        let url = log.url, maker = ExportLog.versions(shortcut: nil)
+        return await Task.detached(priority: .userInitiated) { ExportDocument(record, options: options, log: ExportLog.entries(url), maker: maker) }.value
     }
 
     /// The first of a file, before it is made. Nothing is kept or written down.
@@ -1644,7 +1647,7 @@ final class ExportEngine {
     /// Nothing is added to the log of an export that was deleted meanwhile.
     private func wrote(_ file: ExportLog.MadeFile, of export: UUID) {
         guard export == self.export else { return }
-        let entry = ExportLog.Entry(.fileMade, file: file)
+        let entry = ExportLog.Entry(.fileMade, versions: ExportLog.versions(shortcut: nil), file: file)
         log.add(entry)
         if file.manifest != nil { package = entry }
     }

@@ -157,7 +157,7 @@ struct MissedCard: View {
                      : files == 1 ? "The photos and files from 1 part of this chat were skipped." : "The photos and files from \(files.formatted()) parts of this chat were skipped.")
                     .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Note("Unbubble goes back for \(messages + files == 1 ? "it" : "them") and nothing else. Until then every file says what is missing and when.")
+                Note("Unbubble goes back for \(messages + files == 1 ? "it" : "them") and nothing else. Until then the first page of a PDF, text file or web page says what is missing. A plain CSV has no room for it.")
                 SecondaryButton(title: "Try the skipped parts again", tint: .orange) { Task { await engine.trySkippedAgain() } }
             }
             .disabled(engine.maker.isBusy)
@@ -221,7 +221,7 @@ struct SkipCard: View {
                     Button("Skip it and go on") { Task { await engine.skipStretch() } }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text(isFiles ? "Its photos and files won't be in the export, and the messages will be marked." : "Its messages won't be in the export, and every file says so.")
+                    Text(isFiles ? "Its photos and files won't be in the export, and the messages will be marked." : "Its messages won't be in the export. The first page of a PDF, text file or web page says so. A plain CSV has no room for it.")
                 }
         }
         .accessibilityElement(children: .contain)

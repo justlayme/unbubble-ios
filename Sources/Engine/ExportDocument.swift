@@ -10,6 +10,8 @@ final class ExportDocument: Sendable {
     let record: ExportRecord
     /// How the export was made, oldest first. Empty when it isn't asked for.
     let log: [ExportLog.Entry]
+    /// The app and phone making this file, which need not be the ones that read the chat.
+    let maker: ExportLog.Versions?
     let people: [Person]
     let counts: Counts
     private let voices: [String: Voice]
@@ -52,10 +54,11 @@ final class ExportDocument: Sendable {
         }
     }
 
-    init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = []) {
+    init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = [], maker: ExportLog.Versions? = nil) {
         let options = options.format == .package ? options.forPackage : options
         self.options = options
         self.log = log
+        self.maker = maker
         let zone = options.zone
         self.zone = zone
         var record = whole
@@ -174,7 +177,7 @@ final class ExportDocument: Sendable {
         private var record: ExportRecord { document.record }
         private var voice: Voice? { document.voices[message.label] }
         var message: ExportedMessage { document.record.messages[index] }
-        /// Its number in the whole chat, the same in every file made of this export.
+        /// Its number in the whole chat, as far as that has been read (`ExportRecord.number`).
         var wholeNumber: Int { document.record.number(index) }
         /// The number this file prints.
         var number: Int { document.options.numbering == .wholeChat ? wholeNumber : index + 1 }

@@ -37,7 +37,9 @@ enum Declaration {
         struct Line: Sendable, Equatable { let label: String; let value: String }
 
         var conversation: String
+        /// What read the messages, and what made the file.
         var madeWith: String?
+        var fileMadeWith: String?
         var readAt: String?
         var madeAt: String
         var timeZone: String
@@ -55,21 +57,16 @@ enum Declaration {
         var paper: ExportOptions.Paper
     }
 
-    /// The lines of the cover that say what isn't there, or isn't sure.
-    private static let doubts: Set<String> = ["Sender unknown", "Senders", "Dates chosen", "Read from", "Read back to", "Not included", "Not read", "Skipped",
-                                              "Busy stretches", "Photos and files", "Clocks went back", "Scheduled"]
-
     static func facts(_ document: ExportDocument, file: ExportFile, sha256: String) -> Facts {
         let long = document.format(.long, .short), options = document.options, count = document.count
-        let facts = document.facts(fingerprint: "")
         func date(_ time: TimeInterval?) -> String { time.map { long.string(from: Date(timeIntervalSince1970: $0)) } ?? "" }
         return Facts(
-            conversation: document.record.chat, madeWith: document.madeWith, readAt: document.record.readAt.map(long.string), madeAt: long.string(from: Date()),
+            conversation: document.record.chat, madeWith: document.readWith, fileMadeWith: document.madeWith, readAt: document.record.readAt.map(long.string), madeAt: long.string(from: Date()),
             timeZone: document.zone.identifier, first: date(document.span?.first), last: date(document.span?.last), messages: count,
             firstNumber: count > 0 ? document[0].number : 0, lastNumber: count > 0 ? document[count - 1].number : 0, pages: file.pages,
             labels: options.bates.flatMap { bates in file.pages.map { "\(bates.label(page: 0)) to \(bates.label(page: $0 - 1))" } },
             caseName: options.caseName, caseNumber: options.caseNumber, exhibit: document.exhibit,
-            missing: facts.filter { doubts.contains($0.label) }.map { .init(label: $0.label, value: $0.value) },
+            missing: document.doubts.map { .init(label: $0.label, value: $0.value) },
             file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest, paper: options.paper)
     }
 
@@ -160,7 +157,7 @@ enum Declaration {
 
     private static func made(_ facts: Facts, by who: String) -> String {
         "On \(facts.readAt ?? blank) (time zone \(facts.timeZone)), \(who) exported the conversation shown as “\(facts.conversation)” from Messages on that \(deviceName), with \(facts.madeWith ?? "the Unbubble app, version \(blank)"). "
-            + "The file was made on \(facts.madeAt)."
+            + "The file was made on \(facts.madeAt)" + (facts.fileMadeWith.map { $0 == facts.madeWith ? "" : ", with \($0)" } ?? "") + "."
     }
 
     private static func holds(_ facts: Facts) -> String {

@@ -38,7 +38,7 @@ Every PDF also has an outline by month, and its web and email addresses can be t
 
 `Exporter.package` writes one zip: the PDF, the CSV, JSON, a column guide, the attachments, the export log, a page on what is there and how to check it, `manifest.json` (what each file is) and, last, `manifest.sha256`, which lists every other file as `sha256sum -c` and `shasum -a 256 -c` read it. `ZipFile` writes and reads zips a piece at a time, with sizes past 4 GB, and works out each SHA-256 from the bytes as they go in, so a package takes no more memory than its largest page. The app shows the SHA-256 of `manifest.sha256` itself, to be written down apart from the package: whoever changes a file can make a new list to go with it, but not one with the old number.
 
-**Check an export** (`PackageCheck`) reads a zip, its folder, or single files, offline, and says which match, changed, are missing, were renamed, or were added. A list speaks only for what is under it; a name that is there twice, a zip that contradicts itself, bytes no list speaks for and links are all reported and never pass as a match. It can only compare files with the list they came with. It says so, and asks for the number that was written down.
+**Check an export** (`PackageCheck`) reads a zip, its folder, or single files, offline, and says which match, changed, are missing, were renamed, or were added. A list speaks only for what is under it; a name that is there twice, a zip that contradicts itself, bytes no list speaks for (between the files, in a folder's entry, in a remark or an unknown field), a folder that can't be opened, a file only named like one a Mac leaves behind, and links are all reported and never pass as a match. It can only compare files with the list they came with. It says so, and asks for the number that was written down.
 
 `Declaration` drafts a statement about an export, for the person who made it or, in the United States, for a qualified person under Rules 902(13) and 902(14), with blanks for what only they know. It is switched off (`Declaration.isReviewed`) until a lawyer has read the words, and the app shows no sign of it.
 
@@ -66,7 +66,7 @@ Shortcuts ends a run whose action takes too long, and can't catch an error. The 
 
 ### How far back, pausing and skipping
 
-A read goes back over everything unless the reader picks a month, three months, a year or a day. It then stops there, the first page says so, and the finished screen can read further back. Pause ends the run at its next request and keeps the place. When one stretch keeps ending runs, the reader can skip it: every file says what was left out, and by whose choice, and "Try the skipped parts again" goes back for those stretches and nothing else (`ReadPlan.swift`).
+A read goes back over everything unless the reader picks a month, three months, a year or a day. It then stops there, the first page says so, and the finished screen can read further back. Pause ends the run at its next request and keeps the place. When one stretch keeps ending runs, the reader can skip it. The first page of a PDF, a text file or a web page says what was left out and by whose choice, and so do the JSON and the column guide in a zip; a plain CSV has only its eight columns and no room for it. "Try the skipped parts again" goes back for those stretches and nothing else (`ReadPlan.swift`). Numbers counted through the whole chat are true as far as the chat has been read: a part that is filled in later gives the messages after it new ones, and the app says so before it goes back.
 
 ### Notes
 

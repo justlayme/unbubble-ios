@@ -100,6 +100,8 @@ enum PackageCheck {
         let path: String
         let bytes: UInt64
         var fault: String?
+        /// Whether it is what a Mac leaves there by itself, and not only named like it.
+        var isMacs = false
         /// Every byte of it, in pieces.
         let read: (_ body: (Data) throws -> Void) throws -> Void
     }
@@ -112,7 +114,7 @@ enum PackageCheck {
             found = inside(urls[0])
         } else if urls.count == 1, isZip(urls[0]) {
             let zip = try ZipReader(urls[0])
-            for entry in zip.entries where !(entry.isFolder && entry.size == 0) {
+            for entry in zip.entries where !(entry.isFolder && entry.fault == nil) {
                 found.append(Found(path: entry.name, bytes: entry.size, fault: entry.isLink ? "it only points to another file" : nil) { try zip.read(entry, $0) })
             }
             if zip.hasStrayBytes { warnings.append("The zip holds something that is on neither list, its own or Unbubble's. A zip made by Unbubble doesn't. Another program may have packed it again, or something was put in out of sight.") }
@@ -124,6 +126,7 @@ enum PackageCheck {
             }
         }
         guard !found.isEmpty else { throw Failure.nothing }
+        for index in found.indices { found[index].isMacs = try isMacs(found[index]) }
 
         let total = Double(max(1, found.reduce(0) { $0 &+ min($1.bytes, 1 << 40) }))
         var done = 0.0, reported = 0.0
@@ -147,7 +150,7 @@ enum PackageCheck {
         // The list nearest the top is the package's. One further down came inside it as a file
         // like any other, and speaks for nothing around it.
         func depth(_ path: String) -> Int { path.count { $0 == "/" } }
-        func isList(_ file: Found) -> Bool { [Exporter.PackageName.list, "manifest.txt"].contains(last(file.path).lowercased()) && !isMacs(file.path) }
+        func isList(_ file: Found) -> Bool { [Exporter.PackageName.list, "manifest.txt"].contains(last(file.path).lowercased()) && !file.isMacs }
         let lists = found.indices.filter { isList(found[$0]) }
         guard let top = lists.map({ depth(found[$0].path) }).min() else {
             // Without one there is nothing to compare with, but each file's own number can still
@@ -239,7 +242,7 @@ enum PackageCheck {
         }
         let names = Dictionary(listed.files.map { ($0.sum, $0.name) }) { first, _ in first }
         for file in extra {
-            let status: Status = isMacs(file.path) ? .macLeftover : file.fault.map(Status.unreadable) ?? .added(copyOf: file.sum.flatMap { names[$0] })
+            let status: Status = found[file.index].isMacs ? .macLeftover : file.fault.map(Status.unreadable) ?? .added(copyOf: file.sum.flatMap { names[$0] })
             items.append(Item(path: file.path, status: status, sha256: file.sum))
         }
 
@@ -256,7 +259,8 @@ enum PackageCheck {
                 if both != rest || details.files.count != both.count { warnings.append("Its two lists, \(last(list.path)) and \(Exporter.PackageName.details), don't say the same. Unbubble writes them alike.") }
                 claims.rows = [("Conversation", details.conversation), ("Case", details.caseName ?? ""), ("Case number", details.caseNumber ?? ""), ("Exhibit", details.exhibit ?? ""),
                                ("Prepared by", details.preparedBy ?? ""), ("Messages", details.messages.formatted()), ("Messages read on", details.messagesReadAt ?? ""),
-                               ("Package made on", details.madeAt), ("Made with", details.madeWith ?? "")].filter { !$0.1.isEmpty }
+                               ("Messages read with", details.messagesReadWith ?? ""),
+                               ("Package made on", details.madeAt), ("Package made with", details.madeWith ?? "")].filter { !$0.1.isEmpty }
             }
         }
         if listed.files.isEmpty { warnings.append("The list is empty.") }
@@ -305,10 +309,28 @@ enum PackageCheck {
     private static func last(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
     private static func parent(_ path: String) -> String { path.lastIndex(of: "/").map { String(path[...$0]) } ?? "" }
 
-    /// Only what a Mac is known to add: anything else in the same folder is a file like any other.
-    private static func isMacs(_ path: String) -> Bool {
-        let name = last(path)
-        return name == ".DS_Store" || (path.hasPrefix("__MACOSX/") && name.hasPrefix("._"))
+    /// The most a Mac's own file is taken to be. How a folder's window looks is a few KB, and
+    /// what goes with a file rarely more.
+    private static let mostForMacs: UInt64 = 1 << 20
+
+    /// Only what a Mac is known to add, by its name and by how it starts: anything else in the
+    /// same folder, or under the same name, is a file like any other.
+    private static func isMacs(_ file: Found) throws -> Bool {
+        let name = last(file.path), start: Data
+        if name == ".DS_Store" { start = Data([0, 0, 0, 1]) + Data("Bud1".utf8) }
+        else if file.path.hasPrefix("__MACOSX/"), name.hasPrefix("._") { start = Data([0, 5, 0x16, 7]) }
+        else { return false }
+        guard file.fault == nil, file.bytes <= mostForMacs else { return false }
+        if file.bytes == 0 { return true }
+        struct Enough: Error {}
+        var data = Data()
+        do {
+            try file.read { piece in
+                data.append(piece)
+                if data.count >= start.count { throw Enough() }
+            }
+        } catch is Enough {} catch let error as CancellationError { throw error } catch { return false }
+        return data.prefix(start.count) == start
     }
 
     private static func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
@@ -342,7 +364,12 @@ enum PackageCheck {
     private static func inside(_ folder: URL) -> [Found] {
         var found: [Found] = []
         func look(_ url: URL, _ path: String) {
-            for name in ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted() {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+                // Whatever is in there was not looked at, and that has to be said.
+                let fault = "it is a folder that can't be opened, so what is in it was not checked"
+                return found.append(Found(path: path.isEmpty ? folder.lastPathComponent : String(path.dropLast()), bytes: 0, fault: fault) { _ in })
+            }
+            for name in names.sorted() {
                 let next = url.appending(path: name)
                 let isLink = (try? next.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
                 if !isLink, isFolder(next) { look(next, path + name + "/") } else { found.append(file(next, as: path + name)) }
@@ -365,7 +392,7 @@ enum PackageCheck {
         case .renamed(let name): "Renamed: the same file is here as \(name)"
         case .twice: "Here more than once under one name, so there is no telling which is meant"
         case .unreadable(let why): "Could not be read: \(why)"
-        case .macLeftover: "Not on the list: a file a Mac adds by itself"
+        case .macLeftover: "Not on the list: the kind of file a Mac adds by itself"
         }
     }
 

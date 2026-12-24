@@ -182,7 +182,7 @@ final class ExportLog {
             case .filesFinished: what = "Stopped looking for photos and files, with \(entry.kept ?? 0) saved"
             case .fileMade:
                 let file = entry.file
-                what = "Made a file (\(file?.format ?? "")): \(file?.messages ?? 0) messages"
+                what = "Made a file (\(file?.format ?? ""))" + (entry.versions.map { " with Unbubble \($0.app) (\($0.build))" } ?? "") + ": \(file?.messages ?? 0) messages"
                     + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")"
                     + (file?.manifest.map { ". SHA-256 of its \(Exporter.PackageName.list) \($0)" } ?? "")
             case .detailAdded: what = "The person exporting added a contact detail: \(note)"

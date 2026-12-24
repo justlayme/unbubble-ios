@@ -221,6 +221,70 @@ final class EvidencePackageTests: XCTestCase {
         XCTAssertFalse(try PackageCheck.run([after]).warnings.isEmpty)
     }
 
+    /// A zip made by hand, one field at a time, so each hiding place can be used.
+    private struct Raw {
+        var name: String
+        var data = Data()
+        /// The size and sum the zip says, when they aren't the true ones.
+        var said: Int?
+        var crc: UInt32?
+        var localExtra = Data(), extra = Data(), comment = Data()
+    }
+
+    private func raw(_ files: [Raw]) throws -> URL {
+        func numbers(_ values: [(value: Int, count: Int)]) -> Data {
+            Data(values.flatMap { value, count in (0..<count).map { UInt8(truncatingIfNeeded: value >> (8 * $0)) } })
+        }
+        func crc32(_ data: Data) -> UInt32 {
+            ~data.reduce(~UInt32(0)) { crc, byte in (0..<8).reduce(crc ^ UInt32(byte)) { value, _ in value & 1 == 1 ? value >> 1 ^ 0xEDB8_8320 : value >> 1 } }
+        }
+        var body = Data(), list = Data()
+        for file in files {
+            let name = Data(file.name.utf8), crc = Int(file.crc ?? crc32(file.data)), size = file.said ?? file.data.count
+            let common = numbers([(0x0800, 2), (0, 2), (0, 4), (crc, 4), (file.data.count, 4), (size, 4), (name.count, 2)])
+            for part in [numbers([(0x0201_4B50, 4), (20, 2), (20, 2)]), common, numbers([(file.extra.count, 2), (file.comment.count, 2), (0, 8), (body.count, 4)]),
+                         name, file.extra, file.comment] { list.append(part) }
+            for part in [numbers([(0x0403_4B50, 4), (20, 2)]), common, numbers([(file.localExtra.count, 2)]), name, file.localExtra, file.data] { body.append(part) }
+        }
+        let end = numbers([(0x0605_4B50, 4), (0, 4), (files.count, 2), (files.count, 2), (list.count, 4), (body.count, 4), (0, 2)])
+        let target = folder.appending(path: "\(UUID().uuidString).zip")
+        try (body + list + end).write(to: target)
+        return target
+    }
+
+    /// Everywhere in a zip, outside the files, that something can be put.
+    func testEveryHidingPlaceInAZipShows() throws {
+        let a = Data("a".utf8), files = [Raw(name: "p/a.txt", data: a), Raw(name: "p/manifest.sha256", data: Data("\(hex(a))  a.txt\n".utf8))]
+        func field(_ id: Int, _ data: Data) -> Data { Data([UInt8(id & 0xFF), UInt8(id >> 8), UInt8(data.count & 0xFF), UInt8(data.count >> 8)]) + data }
+        func result(_ change: (inout [Raw]) -> Void) throws -> PackageCheck.Report {
+            var changed = files
+            change(&changed)
+            return try PackageCheck.run([raw(changed)])
+        }
+        let letter = Data("a letter".utf8)
+        XCTAssertEqual(try result { _ in }.result, .allMatch)
+        XCTAssertEqual(try result { $0.append(Raw(name: "p/")) }.result, .allMatch, "a folder is no file")
+        for id in [0x5455, 0x7875] { XCTAssertEqual(try result { $0[0].localExtra = field(id, Data(count: 9)); $0[0].extra = field(id, Data(count: 5)) }.result, .allMatch, "dates and owners") }
+        // A folder with something packed in it, whether or not the zip owns up to its size.
+        for said in [0, letter.count] {
+            let report = try result { $0.append(Raw(name: "p/folder/", data: letter, said: said)) }
+            guard case .unreadable? = problems(report)["folder/"] else { return XCTFail("\(said) \(PackageCheck.text(report))") }
+        }
+        guard case .unreadable? = try problems(result { $0.append(Raw(name: "p/folder/", crc: 7)) })["folder/"] else { return XCTFail("a sum of something") }
+        // A remark on a file, and notes for other programs.
+        XCTAssertEqual(try result { $0[0].comment = letter }.result, .problems)
+        XCTAssertEqual(try result { $0[0].localExtra = field(0xBEEF, letter) }.result, .problems)
+        XCTAssertEqual(try result { $0[0].extra = field(0xBEEF, letter) }.result, .problems)
+        XCTAssertEqual(try result { $0[0].localExtra = field(0x5455, Data(count: 400)) }.result, .problems, "longer than any date")
+        XCTAssertEqual(try result { $0[0].localExtra = Data([1, 2, 3]) }.result, .problems, "no field at all")
+        // Another name for the same file, which some programs go by.
+        func path(_ name: String) -> Data { field(0x7075, Data([1, 0, 0, 0, 0]) + Data(name.utf8)) }
+        XCTAssertEqual(try result { $0[0].extra = path("p/a.txt"); $0[0].localExtra = path("p/a.txt") }.result, .allMatch)
+        for other in [path("p/b.txt")] {
+            guard case .unreadable? = try problems(result { $0[0].extra = other })["a.txt"], case .unreadable? = try problems(result { $0[0].localExtra = other })["a.txt"] else { return XCTFail("another name") }
+        }
+    }
+
     /// A true package put inside a false one, and the other way round.
     func testAListSpeaksOnlyForWhatIsUnderIt() throws {
         let a = Data("a".utf8), bad = Data("b".utf8), list = Data("\(hex(a))  a.txt\n".utf8)
@@ -278,8 +342,16 @@ final class EvidencePackageTests: XCTestCase {
     func testAFolderAndSingleFiles() throws {
         let made = try package(attachments: [1: [attachment("a.jpg", "one")]]), root = try unzipped(made.url)
         XCTAssertEqual(try PackageCheck.run([root]).result, .allMatch)
-        try Data().write(to: root.appending(path: ".DS_Store"))
-        XCTAssertEqual(try PackageCheck.run([root]).result, .allMatch, "a Mac's own file is told apart")
+        let macs = root.appending(path: ".DS_Store"), real = Data([0, 0, 0, 1]) + Data("Bud1".utf8) + Data(count: 6_140)
+        for data in [Data(), real] {
+            try data.write(to: macs)
+            XCTAssertEqual(try PackageCheck.run([root]).result, .allMatch, "a Mac's own file is told apart")
+        }
+        for data in [Data("a letter under a Mac's name".utf8), real + Data(count: 2 << 20)] {
+            try data.write(to: macs)
+            XCTAssertEqual(try problems(PackageCheck.run([root])), [".DS_Store": .added(copyOf: nil)], "only named like one")
+        }
+        try FileManager.default.removeItem(at: macs)
         try Data("x".utf8).write(to: root.appending(path: ".hidden"))
         XCTAssertEqual(try problems(PackageCheck.run([root])), [".hidden": .added(copyOf: nil)])
         try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: root.appending(path: "Messages.csv"))
@@ -294,6 +366,16 @@ final class EvidencePackageTests: XCTestCase {
         XCTAssertEqual(alone.items.first?.sha256, hex(try Data(contentsOf: csv)))
         try Data("changed".utf8).write(to: photo)
         XCTAssertEqual(try problems(PackageCheck.run([list, photo])), ["attachments/a.jpg": .changed])
+    }
+
+    /// What can't be looked at was not checked, and is no match.
+    func testAFolderThatCantBeOpened() throws {
+        let root = try unzipped(try package().url), shut = root.appending(path: "shut", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: shut, withIntermediateDirectories: true)
+        try Data("out of sight".utf8).write(to: shut.appending(path: "letter.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: shut.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shut.path) }
+        guard case .unreadable? = try problems(PackageCheck.run([root]))["shut"] else { return XCTFail("not said") }
     }
 
     /// The zip of a PDF in volumes has the older kind of list.

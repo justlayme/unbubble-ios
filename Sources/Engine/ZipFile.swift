@@ -181,8 +181,8 @@ final class ZipReader {
     }
 
     private(set) var entries: [Entry] = []
-    /// The zip holds bytes that belong to no file in its list, where something could be kept
-    /// out of sight.
+    /// The zip holds bytes that belong to no file in its list, or a remark about one that a
+    /// program would not show, where something could be kept out of sight.
     private(set) var hasStrayBytes = false
     private let file: FileHandle
     private let length: UInt64
@@ -219,6 +219,7 @@ final class ZipReader {
             var sizes = [head.number(24, 4), head.number(20, 4), head.number(42, 4)]
             Self.widen(&sizes, extra)
             let (full, packed, offset) = (sizes[0], sizes[1], sizes[2])
+            if comment > 0 { hasStrayBytes = true }
             let flags = head.number(8, 2), method = head.number(10, 2), mode = head.number(38, 4) >> 16
             // A Windows program may write its own kind of slash.
             let text = (String(data: name, encoding: .utf8) ?? String(data: name, encoding: .isoLatin1) ?? "").replacingOccurrences(of: "\\", with: "/")
@@ -232,11 +233,25 @@ final class ZipReader {
             // those instead of the list would take out something else, so they have to agree.
             guard offset <= start, start - offset >= 30 else { throw Failure.damaged("The zip's own list of files is damaged.") }
             let own = try read(offset, 30), ownName = Int(own.number(26, 2)), ownExtra = own.number(28, 2)
+            let crc = head.number(16, 4)
             entry.data = offset + 30 + UInt64(ownName) + ownExtra
             if own.number(0, 4) != 0x0403_4B50 || ownName != nameLength || own.number(8, 2) != method || entry.data > start || packed > start - entry.data {
                 entry.fault = "the zip contradicts itself about it"
             } else if try read(offset + 30, ownName) != Data(name) {
                 entry.fault = "the zip has it under two names"
+            } else {
+                // The room each of the two places leaves for other programs' notes.
+                for field in [extra, try read(offset + 30 + UInt64(ownName), Int(ownExtra))] {
+                    let (isPlain, other) = Self.fields(field)
+                    if !isPlain { hasStrayBytes = true }
+                    if let other, other != text { entry.fault = "the zip has it under two names" }
+                }
+            }
+            // A folder holds nothing itself, and a program that takes one out says nothing about
+            // what it was given with it. Some pack that nothing, which comes to these two bytes.
+            if entry.isFolder, entry.fault == nil, full != 0 || crc != 0 || packed != 0 {
+                let isNothing = full == 0 && crc == 0 && method == 8 && packed == 2
+                if try !isNothing || read(entry.data, 2) != Data([3, 0]) { entry.fault = "it is a folder with something kept in it" }
             }
             places.append((offset, entry.fault == nil ? entry.data + packed : min(entry.data, start), flags & 8 != 0))
             entries.append(entry)
@@ -287,6 +302,23 @@ final class ZipReader {
         try file.seek(toOffset: offset)
         guard let data = try file.read(upToCount: count), data.count == count else { throw Failure.notAZip }
         return Data(data)
+    }
+
+    /// What else is written beside a name. Plain is only what zip programs are known to leave
+    /// there, each no longer than it needs: long sizes, dates and a file's owner. Another name
+    /// for the entry is given back: some programs take a file out under that one.
+    private static func fields(_ extra: Data) -> (isPlain: Bool, name: String?) {
+        let known: [UInt64: Int] = [0x0001: 28, 0x000A: 32, 0x5455: 13, 0x5855: 12, 0x7855: 4, 0x7875: 11]
+        var at = 0, isPlain = true, name: String?
+        while at + 4 <= extra.count {
+            let id = extra.number(at, 2), length = Int(extra.number(at + 2, 2))
+            guard at + 4 + length <= extra.count else { return (false, name) }
+            if id == 0x7075 {
+                if length >= 5 { name = String(decoding: extra.dropFirst(at + 9).prefix(length - 5), as: UTF8.self) } else { isPlain = false }
+            } else if length > known[id] ?? 0 { isPlain = false }
+            at += 4 + length
+        }
+        return (isPlain && at == extra.count, name)
     }
 
     /// The longer fields of a zip past 4 GB: each is there only when the short one is full.

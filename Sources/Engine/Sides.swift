@@ -40,8 +40,10 @@ struct Sides: Sendable {
     /// `labels` are normalized sender labels, every one the chat has, with how many
     /// messages carry each. `names` are the chat's name, its recipients, and any other
     /// name it was found under. `own` are labels known to be the reader's: `picked` is one by
-    /// their own word, and `confirmed` are the names they said are this person.
-    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside(), picked: String? = nil, confirmed: [String] = []) {
+    /// their own word, and `confirmed` are the names they said are this person. `conversation`
+    /// is what the chat itself goes by, when `names` holds others the app joined to it.
+    init(labels: [String: Int], names: [String], own: Set<String> = [], beside: Beside = Beside(), picked: String? = nil, confirmed: [String] = [],
+         conversation: [String]? = nil) {
         // An unsaved contact's chat is named by their number, and their messages by nothing.
         // A second number found for a saved contact doesn't make them one: there a blank is
         // still the reader, when nothing else in the chat could be.
@@ -107,7 +109,7 @@ struct Sides: Sendable {
         }
         self.sides = sides
         let isConfirmed = Self.matcher(confirmed)
-        let isContact = Self.matcher(names.filter { !isConfirmed($0) })
+        let isContact = Self.matcher(conversation ?? names.filter { !isConfirmed($0) })
         bases = Dictionary(uniqueKeysWithValues: sides.map { label, side in
             let basis: Basis = switch side {
             case .unknown: .unknown

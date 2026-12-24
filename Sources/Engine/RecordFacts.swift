@@ -60,7 +60,8 @@ extension ExportDocument {
             add("Sent or received", "\(deviceName) does not say which messages are its owner's. How each side is known: \(parts.joined(separator: "; "))", isExtra: true)
         }
         if options.numbering == .wholeChat, let first = record.numbers?.min(), let last = record.numbers?.max() {
-            add("Message numbers", "As in the whole chat: No. \(first.formatted()) to No. \(last.formatted())", isExtra: true)
+            add("Message numbers", "As in the whole chat, as far as it had been read when this file was made: No. \(first.formatted()) to No. \(last.formatted())"
+                + " of \(record.wholeCount.formatted())", isExtra: true)
         }
         if let paging, paging.volumes > 1 {
             add("Volumes", "This record is in \(paging.volumes.formatted()) files. Messages and pages are numbered on from one to the next", isExtra: true)
@@ -76,10 +77,15 @@ extension ExportDocument {
         if record.oneSided == .mixed { add("Senders", "Some may be wrong: most reactions answer a message by the same person") }
         if counts.reactions > 0 { add("Of these, reactions", counts.reactions.formatted()) }
         if let part = filter {
-            add("Dates chosen", "\(day.string(from: part.from)) to \(day.string(from: part.to)): \(messages.count.formatted()) of the \(part.total.formatted()) messages read")
+            // Messages not sent yet are in neither number.
+            add("Dates chosen", "\(day.string(from: part.from)) to \(day.string(from: part.to)): \((messages.count - counts.scheduled).formatted()) of the \(part.total.formatted()) messages read")
         }
         if let floor { add("Read from", "\(long.string(from: floor)): anything older was not asked for") }
         if let stopped = record.stoppedAt { add("Read back to", "\(long.string(from: stopped)), where the export was stopped; anything older is not in this file") }
+        if let edge = record.historyEdge {
+            add("Phone's history", "Nearly all the messages \(deviceName) handed over, from every chat, begin on \(Self.phoneDay.string(from: edge)). After an iOS update or on a new phone "
+                + "it hands over the newest first, for hours or days, so older messages may be missing")
+        }
         if let name = record.owedName { add("Not included", "The newest messages filed under \(name), which were not read yet when the export was stopped") }
         // What iOS handed over that is not in this file, so the count can be checked.
         if record.unread > 0 { add("Not included", "Up to \(record.unread.formatted()) messages \(deviceName) returned in a form that could not be read, counted across all chats") }
@@ -93,6 +99,11 @@ extension ExportDocument {
         if !gaps.isEmpty { add("Not read", Exporter.gaps(gaps, zone: isOwnZone ? zone : nil)) }
         let passed = skipped.filter { $0.what == .messages }.map { Stretch(from: $0.from, to: $0.to) }
         if !passed.isEmpty { add("Skipped", "By choice of the person exporting: " + Exporter.gaps(passed, zone: isOwnZone ? zone : nil)) }
+        if options.attachments != .left {
+            let (chosen, stopped) = (photosSkipped(byChoice: true), photosSkipped(byChoice: false))
+            if !chosen.isEmpty { add("Photos skipped", "By choice of the person exporting, the photos and files from: " + Exporter.gaps(chosen, zone: isOwnZone ? zone : nil)) }
+            if !stopped.isEmpty { add("Photos not read", "\(deviceName) stopped each time on the photos and files from: " + Exporter.gaps(stopped, zone: isOwnZone ? zone : nil)) }
+        }
         if record.capped > 0 { add("Busy stretches", "\(record.capped.formatted()) stretches reached iOS's limit per search and may be missing messages") }
         if counts.attachments > 0 {
             let without = counts.attachmentsWithout
@@ -101,9 +112,13 @@ extension ExportDocument {
         } else if counts.attachmentsShown > 0 {
             add("Photos and files", "Not in this file. About \(counts.attachmentsShown.formatted()) are marked in the messages")
         }
-        let changes = record.clockChanges(in: zone)
-        if let change = changes.last {
-            let time = format(.none, .short)
+        let changes = record.clockChanges, time = format(.none, .short)
+        if changes.contains(where: { $0.zone.identifier != zone.identifier }) {
+            // Written in another zone's time, so each night is given in full, and whose clock it was.
+            let zones = changes.map(\.zone.identifier).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            add("Clocks went back", "\(deviceName)'s own clock, set to \(zones.joined(separator: " and ")), repeated an hour, and \(deviceName) gives messages from that hour the earlier time. "
+                + "Those here from \(changes.map { "\(date($0.from.timeIntervalSince1970)) to \(time.string(from: $0.to.addingTimeInterval(-1)))" }.joined(separator: "; ")) may have been sent an hour later")
+        } else if let change = changes.last {
             add("Clocks went back", changes.map { day.string(from: $0.to) }.joined(separator: "; ")
                 + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later")
         }
@@ -114,6 +129,26 @@ extension ExportDocument {
         add("SHA-256 of the CSV", fingerprint)
         return facts
     }
+
+    /// Days as the phone counted them while it was read, whatever zone the file is in.
+    private static var phoneDay: DateFormatter {
+        let format = DateFormatter()
+        (format.dateStyle, format.timeStyle) = (.long, .none)
+        return format
+    }
+
+    /// Stretches whose photos and files are not here, by whose doing.
+    func photosSkipped(byChoice: Bool) -> [Stretch] {
+        skipped.filter { $0.what == .files && $0.isByChoice == byChoice }.map { Stretch(from: $0.from, to: $0.to) }
+    }
+
+    private static let doubtLabels: Set<String> = [
+        "Sender unknown", "Senders", "Dates chosen", "Read from", "Read back to", "Phone's history", "Not included", "Not read", "Skipped",
+        "Photos skipped", "Photos not read", "Busy stretches", "Photos and files", "Clocks went back", "Scheduled",
+    ]
+
+    /// The facts that say what isn't there, or isn't sure.
+    var doubts: [Fact] { facts(fingerprint: "").filter { Self.doubtLabels.contains($0.label) } }
 
     /// Whether the CSV this SHA-256 is of was made with anything but today's choices.
     private var changesSpreadsheet: Bool { options.moreColumns || options.days != nil || options.numbering != .file || options.includesScheduled }
@@ -143,10 +178,23 @@ extension ExportDocument {
         + "A SHA-256 does not show what was on the \(deviceName), who wrote a message, or whether anything was deleted before the export."
     static let hashHowTo = "On a Mac, type shasum -a 256 in Terminal and drag the file in. On Windows, type certutil -hashfile, the file's name and SHA256 in Command Prompt."
 
-    /// The app, the Shortcut and the phone, from the log, when it has them.
-    var madeWith: String? {
-        guard let v = log.last(where: { $0.versions != nil })?.versions else { return nil }
-        return "Unbubble \(v.app) (\(v.build))" + (v.shortcut.map { ", Shortcut version \($0)" } ?? "") + ", \(v.system) on \(v.model)"
+    /// The app, the Shortcut and the phone that read the messages, from the log, when it has
+    /// them. A read can go on after an update, so there can be more than one.
+    var readWith: String? {
+        let runs = log.filter { $0.event != ExportLog.Event.fileMade.rawValue }.compactMap(\.versions).map(Self.words).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return runs.isEmpty ? nil : runs.joined(separator: "; then ")
+    }
+
+    /// The app and the phone that made this file, which can be days and an update later.
+    var madeWith: String? { maker.map(Self.words) }
+
+    /// Both, each with what it did.
+    var versions: [(label: String, value: String)] {
+        [("Messages read with", readWith), ("File made with", madeWith)].compactMap { label, value in value.map { (label, $0) } }
+    }
+
+    static func words(_ v: ExportLog.Versions) -> String {
+        "Unbubble \(v.app) (\(v.build))" + (v.shortcut.map { ", Shortcut version \($0)" } ?? "") + ", \(v.system) on \(v.model)"
     }
 
     // MARK: People

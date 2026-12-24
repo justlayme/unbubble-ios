@@ -212,7 +212,8 @@ extension TranscriptPDF {
             ("Pages", pages.count.formatted() + (pages.volumes.count > 1 ? " in \(pages.volumes.count.formatted()) volumes" : "")),
             ("Document ID", id),
             ("SHA-256 of the CSV", pages.fingerprint),
-            ("Made with", document.madeWith ?? ""),
+            ("Messages read with", document.readWith ?? ""),
+            ("File made with", document.madeWith ?? ""),
             ("How to check", "Work out the SHA-256 of the CSV that was made with this PDF and compare it with the one above. " + ExportDocument.hashHowTo),
             ("What it shows", ExportDocument.hashMeaning),
             ("This PDF's own SHA-256", "A file cannot hold its own." + (document.options.format == .package ? " This one's is in \(Exporter.PackageName.list), beside it"

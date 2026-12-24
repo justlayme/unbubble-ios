@@ -74,7 +74,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
     enum Numbering: String, Codable, CaseIterable, Sendable {
         /// 1, 2, 3 in every file.
         case file
-        /// The number each message has in the whole chat, the same in every file made of it.
+        /// The number each message has in the whole chat, as far as that has been read.
         case wholeChat
     }
 
