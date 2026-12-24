@@ -1,0 +1,218 @@
+import Foundation
+
+/// How a file is made. Everything here starts out as the app has always made its files: a
+/// value nobody touched gives the same file as before, byte for byte in the CSV, which The
+/// Grey Mirror reads.
+struct ExportOptions: Codable, Equatable, Sendable {
+    enum Format: String, Codable, CaseIterable, Sendable { case pdf, csv, bundle }
+    enum Layout: String, Codable, CaseIterable, Sendable { case transcript }
+
+    enum Paper: String, Codable, CaseIterable, Sendable {
+        case letter, a4, legal
+
+        /// In points, 72 to an inch.
+        var size: CGSize {
+            switch self {
+            case .letter: CGSize(width: 612, height: 792)
+            case .a4: CGSize(width: 595, height: 842)
+            case .legal: CGSize(width: 612, height: 1008)
+            }
+        }
+    }
+
+    enum Ink: String, Codable, CaseIterable, Sendable { case color, blackAndWhite }
+
+    enum TextSize: String, Codable, CaseIterable, Sendable {
+        case small, standard, large, extraLarge
+
+        var scale: CGFloat {
+            switch self {
+            case .small: 0.85
+            case .standard: 1
+            case .large: 1.25
+            case .extraLarge: 1.6
+            }
+        }
+    }
+
+    /// How a PDF writes the time of day. The spreadsheet always counts to 24.
+    enum Clock: String, Codable, CaseIterable, Sendable {
+        case phone, twelve, twentyFour
+
+        var locale: Locale {
+            guard self != .phone else { return .current }
+            var parts = Locale.Components(locale: .current)
+            parts.hourCycle = self == .twelve ? .oneToTwelve : .zeroToTwentyThree
+            return Locale(components: parts)
+        }
+    }
+
+    /// What can stand at the top or the foot of every page.
+    enum PageField: String, Codable, CaseIterable, Sendable { case caseName, caseNumber, exhibit, conversation, days, page, documentID }
+
+    /// Which numbers the messages carry when only some dates are exported.
+    enum Numbering: String, Codable, CaseIterable, Sendable {
+        /// 1, 2, 3 in every file.
+        case file
+        /// The number each message has in the whole chat, the same in every file made of it.
+        case wholeChat
+    }
+
+    /// What the cover says about each person.
+    enum PersonField: String, Codable, CaseIterable, Sendable {
+        /// Their number or email, and where it came from.
+        case contact
+        /// Every name iPhone gave their messages.
+        case givenNames
+        case messageCount
+        /// How the app knows which side they are on.
+        case sideBasis
+    }
+
+    enum Attachments: String, Codable, CaseIterable, Sendable {
+        /// Photos in place, and everything by name.
+        case shown
+        case names
+        /// As if none had been fetched.
+        case left
+    }
+
+    /// A number stamped on every page, as US courts ask of documents: "SMITH000123".
+    struct Bates: Codable, Equatable, Sendable {
+        enum Position: String, Codable, CaseIterable, Sendable { case topLeft, topRight, bottomLeft, bottomRight }
+
+        var prefix = ""
+        var start = 1
+        var digits = 6
+        var position = Position.bottomRight
+
+        init(prefix: String = "", start: Int = 1, digits: Int = 6, position: Position = .bottomRight) {
+            (self.prefix, self.start, self.digits, self.position) = (prefix, start, digits, position)
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(prefix: values.lenient(.prefix, ""), start: values.lenient(.start, 1), digits: values.lenient(.digits, 6),
+                      position: values.lenient(.position, .bottomRight))
+        }
+
+        /// The number on one page, the first being 0.
+        func label(page: Int) -> String {
+            let number = String(max(0, start) + page)
+            return prefix + String(repeating: "0", count: max(0, min(digits, 12) - number.count)) + number
+        }
+    }
+
+    /// The first and last day to export, as days and not moments: January 5 is January 5 in
+    /// whatever time zone the file is written.
+    struct Days: Codable, Equatable, Sendable {
+        var from: String
+        var to: String
+
+        /// Days as "2026-01-05", in either order.
+        init(from: String, to: String) { (self.from, self.to) = (min(from, to), max(from, to)) }
+
+        init(from: Date, to: Date, zone: TimeZone = .current) {
+            let day = Exporter.fixed("yyyy-MM-dd", zone: zone)
+            self.init(from: day.string(from: from), to: day.string(from: to))
+        }
+
+        /// The middle of each day, which every day has: some lose their midnight to a clock change.
+        func dates(in zone: TimeZone) -> (from: Date, to: Date)? {
+            let noon = Exporter.fixed("yyyy-MM-dd HH", zone: zone)
+            guard let from = noon.date(from: from + " 12"), let to = noon.date(from: to + " 12") else { return nil }
+            return (from, to)
+        }
+    }
+
+    static let usualFooter: [PageField] = [.conversation, .days, .page]
+
+    var format = Format.pdf
+    var layout = Layout.transcript
+    var paper = Paper.letter
+    var ink = Ink.color
+    var textSize = TextSize.standard
+    /// A time zone's identifier. Nil is the phone's own, wherever it is.
+    var timeZone: String?
+    var clock = Clock.phone
+    var header: [PageField] = []
+    var footer = ExportOptions.usualFooter
+    var numbering = Numbering.file
+    var people: [PersonField] = []
+    var attachments = Attachments.shown
+    /// The columns after the first eight. Off, because The Grey Mirror knows Unbubble's
+    /// spreadsheet by having exactly those eight.
+    var moreColumns = false
+    /// Messages set to be sent later that had not gone out when the chat was read.
+    var includesScheduled = false
+
+    // These belong to one chat, and are never carried over to the next.
+    var caseName = ""
+    var caseNumber = ""
+    var exhibit = ""
+    var bates: Bates?
+    var days: Days?
+
+    init() {}
+
+    /// Anything missing, or written by a version that knew more, falls back by itself: what
+    /// was chosen for the rest still counts.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        format = values.lenient(.format, .pdf)
+        layout = values.lenient(.layout, .transcript)
+        paper = values.lenient(.paper, .letter)
+        ink = values.lenient(.ink, .color)
+        textSize = values.lenient(.textSize, .standard)
+        timeZone = values.lenient(.timeZone, nil)
+        clock = values.lenient(.clock, .phone)
+        header = values.lenient(.header, [String]()).compactMap(PageField.init)
+        footer = (values.lenient(.footer, nil) as [String]?)?.compactMap(PageField.init) ?? Self.usualFooter
+        numbering = values.lenient(.numbering, .file)
+        people = values.lenient(.people, [String]()).compactMap(PersonField.init)
+        attachments = values.lenient(.attachments, .shown)
+        moreColumns = values.lenient(.moreColumns, false)
+        includesScheduled = values.lenient(.includesScheduled, false)
+        caseName = values.lenient(.caseName, "")
+        caseNumber = values.lenient(.caseNumber, "")
+        exhibit = values.lenient(.exhibit, "")
+        bates = values.lenient(.bates, nil)
+        days = values.lenient(.days, nil)
+    }
+
+    var zone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? .current }
+
+    // MARK: Remembered
+
+    /// Without what belongs to one chat. Its dates or its case number on another chat's file
+    /// would leave messages out, or be plain wrong, with nobody having asked for it.
+    var forAnyChat: ExportOptions {
+        var options = self
+        (options.caseName, options.caseNumber, options.exhibit, options.bates, options.days) = ("", "", "", nil, nil)
+        return options
+    }
+
+    private static let key = "export.options"
+    private static func url(_ folder: URL) -> URL { folder.appending(path: "options.json") }
+
+    /// What was chosen for this chat, or else how files were last made.
+    static func remembered(folder: URL, defaults: UserDefaults = .standard) -> ExportOptions {
+        let decoder = JSONDecoder()
+        if let data = try? Data(contentsOf: url(folder)), let options = try? decoder.decode(ExportOptions.self, from: data) { return options }
+        return defaults.data(forKey: key).flatMap { try? decoder.decode(ExportOptions.self, from: $0) }?.forAnyChat ?? ExportOptions()
+    }
+
+    /// The whole of it beside the chat, which goes when the chat is deleted; the rest for the next one.
+    func remember(folder: URL, defaults: UserDefaults = .standard) {
+        let encoder = JSONEncoder()
+        if let data = try? encoder.encode(self) { try? data.write(to: Self.url(folder), options: [.atomic, .completeFileProtectionUnlessOpen]) }
+        if let data = try? encoder.encode(forAnyChat) { defaults.set(data, forKey: Self.key) }
+    }
+
+    static func forget(folder: URL) { try? FileManager.default.removeItem(at: url(folder)) }
+}
+
+extension KeyedDecodingContainer {
+    /// The value, or `missing` when there is none or it can't be read.
+    func lenient<T: Decodable>(_ key: Key, _ missing: T) -> T { ((try? decodeIfPresent(T.self, forKey: key)) ?? nil) ?? missing }
+}
