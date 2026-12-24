@@ -1,5 +1,6 @@
 import StoreKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Deletes an export, and asks first: hours of reading can be one tap away from "Finish".
 struct DeleteButton: View {
@@ -159,6 +160,7 @@ struct StartBar: View {
 /// asked for it can't have scrolled it away.
 struct FileBar: View {
     let maker: FileMaker
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -175,6 +177,8 @@ struct FileBar: View {
                 }
                 .tint(Theme.signal)
                 .accessibilityLabel("Making your \(maker.title)")
+                QuietButton(title: "Cancel") { maker.cancel() }
+                    .accessibilityHint("Stops making the file. The export stays.")
             } else if let failure = maker.failure {
                 Text(failure).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -185,13 +189,21 @@ struct FileBar: View {
                 Text("Save it to Files to keep it: \(ready.url.lastPathComponent)")
                     .font(.footnote).foregroundStyle(Theme.soft)
                     .fixedSize(horizontal: false, vertical: true)
-                if ready.manifest != nil { Text("Then write down its number, on this page under the files.").font(.footnote).fixedSize(horizontal: false, vertical: true) }
+                if ready.bytes > ExportFile.mostForEmail {
+                    Text("It is \(StorageUse.words(ready.bytes)). Many mail services turn away files over 20 MB, so AirDrop or a shared folder suits it better.")
+                        .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                }
                 PrimaryButton(title: "Save to Files") { maker.save() }
                     .accessibilityIdentifier("save-to-files")
                 HStack {
                     QuietButton(title: "Share") { maker.share() }
                         .accessibilityIdentifier("share-again")
-                    Spacer(minLength: 8)
+                    // At the largest text a third button would leave none of them room. The share
+                    // sheet prints too, and the number is on the finished screen.
+                    if textSize.isAccessibilitySize { EmptyView() }
+                    // A package has a page of its own, with its number.
+                    else if ready.manifest != nil { QuietButton(title: "Its number") { maker.show() } }
+                    else if ready.isPDF { QuietButton(title: "Print") { maker.printReady() } }
                     QuietButton(title: "Done") { maker.dismissReady() }
                 }
             }
@@ -236,6 +248,7 @@ extension View {
 
 private struct Sharing: ViewModifier {
     @Bindable var maker: FileMaker
+    @Environment(Pages.self) private var pages
     @Environment(\.requestReview) private var requestReview
 
     func body(content: Content) -> some View {
@@ -251,5 +264,40 @@ private struct Sharing: ViewModifier {
             }
             .ignoresSafeArea()
         }
+        .onChange(of: maker.showing) { _, file in
+            guard let file else { return }
+            maker.showing = nil
+            pages.page = .package(file)
+        }
+        .onChange(of: maker.printing) { _, item in
+            guard let item else { return }
+            maker.printing = nil
+            Printer.print(item.url, named: item.url.deletingPathExtension().lastPathComponent)
+        }
     }
+}
+
+/// Apple's print screen, for a finished PDF.
+@MainActor
+enum Printer {
+    static func print(_ url: URL, named name: String) {
+        guard UIPrintInteractionController.canPrint(url) else { return }
+        let printer = UIPrintInteractionController.shared, info = UIPrintInfo(dictionary: nil)
+        (info.jobName, info.outputType) = (name, .general)
+        printer.printInfo = info
+        printer.printingItem = url
+        // An iPad shows it as a popover, which has to come out of something.
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        if UIDevice.current.userInterfaceIdiom == .pad, let view = window?.rootViewController?.view {
+            printer.present(from: CGRect(x: view.bounds.midX, y: view.bounds.maxY - 60, width: 1, height: 1), in: view, animated: true)
+        } else {
+            printer.present(animated: true)
+        }
+    }
+}
+
+/// Text on this phone's own clipboard: it is not handed to the reader's other devices, as
+/// nothing here leaves the phone unasked.
+enum Clipboard {
+    static func copy(_ text: String) { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true]) }
 }

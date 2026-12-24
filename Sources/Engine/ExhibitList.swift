@@ -70,12 +70,10 @@ final class ExhibitList {
         var entry = entry
         entry.label = Self.plain(entry.label)
         if entry.label.isEmpty { entry.label = nextLabel }
-        if let at = entries.firstIndex(where: { $0.id == entry.id || Self.isSame($0.label, entry.label) }) {
-            guard replacing || entries[at].id == entry.id else { throw Failure.taken(entry.label) }
-            try save(entries.enumerated().map { $0 == at ? entry : $1 })
-        } else {
-            try save(entries + [entry])
-        }
+        // One that is on the list already keeps its place, and may not take another's label.
+        let own = entries.firstIndex { $0.id == entry.id }, taken = entries.firstIndex { $0.id != entry.id && Self.isSame($0.label, entry.label) }
+        guard taken == nil || (replacing && own == nil) else { throw Failure.taken(entry.label) }
+        if let at = own ?? taken { try save(entries.enumerated().map { $0 == at ? entry : $1 }) } else { try save(entries + [entry]) }
     }
 
     func remove(_ id: Entry.ID) throws {

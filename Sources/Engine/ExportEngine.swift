@@ -538,7 +538,7 @@ final class ExportEngine {
     /// because most exports don't want them and the text is read much faster
     /// without them.
     func fetchFiles(within dates: ClosedRange<TimeInterval>? = nil) async {
-        await fetchFiles(dates.map { dates in { dates.contains($0) } })
+        await fetchFiles(dates.map { dates -> @Sendable (TimeInterval) -> Bool in { dates.contains($0) } })
     }
 
     private func fetchFiles(_ isWanted: (@Sendable (TimeInterval) -> Bool)?) async {

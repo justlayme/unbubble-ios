@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,7 +22,6 @@ struct SumText: View {
 /// this number is what ties it to this export later.
 struct PackageCard: View {
     let made: ExportLog.Entry
-    @State private var isCopied = false
 
     var body: some View {
         if let sum = made.file?.manifest {
@@ -29,32 +29,80 @@ struct PackageCard: View {
                 SmallLabel(text: "Write this number down", color: Theme.signal).accessibilityAddTraits(.isHeader)
                 SumText(sum: sum)
                 Note("It belongs to the package you made on \(Date(timeIntervalSince1970: made.at).formatted(date: .abbreviated, time: .shortened)). Keep it apart from the package, on paper or in an email to yourself. Anyone who has both can tell whether the package was changed.")
-                QuietButton(title: isCopied ? "Copied" : "Copy the number") {
-                    // Like the messages, on this phone only.
-                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: sum]], options: [.localOnly: true])
-                    isCopied = true
-                    AccessibilityNotification.Announcement("Copied. You can paste on this \(deviceName) only.").post()
-                }
-                if isCopied { Note("You can paste it on this \(deviceName) only.") }
+                CopyButton(title: "Copy the number", text: sum)
             }
-            .onChange(of: sum) { _, _ in isCopied = false }
         }
+    }
+}
+
+/// A package the moment it is made: what is in it, the number to write down, and how
+/// whoever gets it can check it.
+struct PackageResult: View {
+    @Environment(ExportEngine.self) private var engine
+    let file: ExportFile
+    @State private var shares: ExportFile?
+    @State private var saves: ExportFile?
+    @State private var listed: String?
+    @Environment(\.requestReview) private var requestReview
+
+    var body: some View {
+        SheetPage(title: "Evidence package") {
+            VStack(alignment: .leading, spacing: 8) {
+                SmallLabel(text: "Ready", color: Theme.signal)
+                Text("Your evidence package is ready").pageHeading().accessibilityIdentifier("package-ready")
+                Note(file.url.lastPathComponent)
+            }
+            Figures(items: [("Messages", (file.exhibit?.messages ?? 0).formatted()), ("PDF pages", (file.pages ?? 0).formatted()), ("Size", StorageUse.words(file.bytes))])
+            if let sum = file.manifest {
+                OfferCard {
+                    SmallLabel(text: "Write this number down", color: Theme.signal).accessibilityAddTraits(.isHeader)
+                    SumText(sum: sum)
+                    Note("It is the SHA-256 of the list inside the package. Keep it apart from the package, on paper or in an email to yourself. It stays on the finished screen too.")
+                    CopyButton(title: "Copy the number", text: sum)
+                }
+            }
+            PrimaryButton(title: "Save to Files") { saves = file }
+            SecondaryButton(title: "Share the package") { shares = file }
+            if let entry = file.exhibit, !engine.exhibits.entries.contains(where: { $0.sha256 == entry.sha256 }) {
+                QuietButton(title: "Add it to the exhibit list") { add(entry) }
+            }
+            if let listed { Note(listed) }
+            VStack(alignment: .leading, spacing: 8) {
+                SmallLabel(text: "What the number is for").accessibilityAddTraits(.isHeader)
+                Note("If one letter in one file of the package changes, the check says which file. If the list itself is changed too, its number is no longer the one you wrote down.")
+                Note("It shows that the files are as they were when the package was made. It does not prove what was on a phone, or who made it. Every court has its own rules: ask a lawyer what yours wants.")
+                Note("To check it, open the package with Unbubble on any iPhone or iPad and tap Check an export. The file called Read me first says how to check it on a computer without Unbubble.")
+            }
+        }
+        .sheet(item: $shares) { ShareSheet(url: $0.url, completed: done) }
+        .sheet(item: $saves) { SaveToFiles(url: $0.url, completed: done).ignoresSafeArea() }
+    }
+
+    private func done() { ReviewAsk.once("ub.shareReviewVersion", after: 1) { requestReview() } }
+
+    private func add(_ entry: ExhibitList.Entry) {
+        var entry = entry
+        let isTaken = engine.exhibits.entries.contains { $0.label.lowercased() == entry.label.lowercased() }
+        if entry.label.isEmpty || isTaken { entry.label = engine.exhibits.nextLabel }
+        do {
+            try engine.exhibits.add(entry)
+            listed = "Added as Exhibit \(entry.label)."
+        } catch { listed = error.localizedDescription }
+        AccessibilityNotification.Announcement(listed ?? "").post()
     }
 }
 
 /// Opens the check, from the first screen and from a finished export.
 struct CheckButton: View {
-    @State private var isOpen = false
+    @Environment(Pages.self) private var pages
 
-    var body: some View {
-        QuietButton(title: "Check an export") { isOpen = true }
-            .sheet(isPresented: $isOpen) { CheckView() }
-    }
+    var body: some View { QuietButton(title: "Check an export") { pages.check() } }
 }
 
 /// Says whether a package, or files out of one, still match their list.
 struct CheckView: View {
-    @Environment(\.dismiss) private var dismiss
+    /// What it opens on: a file that was opened from Files or another app.
+    var opened: URL?
     @State private var picks = false
     @State private var progress: Double?
     @State private var report: PackageCheck.Report?
@@ -64,44 +112,37 @@ struct CheckView: View {
     @State private var showsAll = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let report { result(report) } else { intro }
-                    if let failure {
-                        Text(failure).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let progress {
-                        ProgressView(value: progress) { Text("Checking").font(.subheadline) }.tint(Theme.signal)
-                    }
-                    PrimaryButton(title: report == nil ? "Choose a package" : "Check another") { picks = true }.disabled(progress != nil)
-                    if let report {
-                        ShareLink(item: PackageCheck.text(report)) {
-                            Text("SHARE THIS RESULT").actionFont().kerning(1.2).foregroundStyle(Theme.ink)
-                                .frame(maxWidth: .infinity, minHeight: 52).overlay(Rectangle().strokeBorder(Theme.line)).contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressStyle())
-                        .accessibilityLabel("Share this result")
-                    }
-                }
-                .frame(maxWidth: 600, alignment: .leading)
-                .padding(22)
-                .frame(maxWidth: .infinity)
+        SheetPage(title: "Check an export") {
+            if let report { result(report) } else { intro }
+            if let failure {
+                Text(failure).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            .background(Theme.ground.ignoresSafeArea())
-            .foregroundStyle(Theme.ink)
-            .navigationTitle("Check an export")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .fileImporter(isPresented: $picks, allowedContentTypes: [.zip, .folder, .item], allowsMultipleSelection: true) { picked in
-                switch picked {
-                case .success(let urls): check(urls)
-                case .failure(let error): failure = "Couldn't open it: \(error.localizedDescription)"
+            if let progress {
+                ProgressView(value: progress) { Text("Checking").font(.subheadline) }.tint(Theme.signal)
+                QuietButton(title: "Cancel") { stop() }
+            }
+            PrimaryButton(title: report == nil ? "Choose a package" : "Check another") { picks = true }.disabled(progress != nil)
+            if let report {
+                ShareLink(item: PackageCheck.text(report)) {
+                    Text("SHARE THIS RESULT").actionFont().kerning(1.2).foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 52).overlay(Rectangle().strokeBorder(Theme.line)).contentShape(Rectangle())
                 }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Share this result")
             }
         }
-        .preferredColorScheme(.dark)
-        .onDisappear { work?.cancel() }
+        .fileImporter(isPresented: $picks, allowedContentTypes: [.zip, .folder, .item], allowsMultipleSelection: true) { picked in
+            switch picked {
+            case .success(let urls): check(urls)
+            case .failure(let error): failure = "Couldn't open it: \(error.localizedDescription)"
+            }
+        }
+        .onAppear { if let opened, report == nil, work == nil { check([opened]) } }
+        .onDisappear {
+            work?.cancel()
+            // Another app may hand over a copy rather than the file itself. It is not kept.
+            TemporaryFiles.empty(TemporaryFiles.handedOver)
+        }
     }
 
     @ViewBuilder private var intro: some View {
@@ -169,6 +210,11 @@ struct CheckView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func stop() {
+        work?.cancel()
+        progress = nil
     }
 
     private func check(_ urls: [URL]) {

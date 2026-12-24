@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @Environment(ExportEngine.self) private var engine
     @Environment(NotesEngine.self) private var notes
+    @Environment(Pages.self) private var pages
     /// Messages or Notes. Each keeps its own export; this picks which one is shown.
     @AppStorage("ub.source") private var sourceName = ExportSource.messages.rawValue
 
@@ -32,6 +33,7 @@ struct RootView: View {
     @State private var scroll = ScrollPosition(edge: .top)
 
     var body: some View {
+        @Bindable var pages = pages
         ZStack {
             Theme.ground.ignoresSafeArea()
             ScrollView {
@@ -70,6 +72,11 @@ struct RootView: View {
         .foregroundStyle(Theme.ink)
         .shares(engine.maker)
         .shares(notes.maker)
+        .sheet(item: $pages.page, onDismiss: {
+            guard let order = pages.order else { return }
+            pages.order = nil
+            engine.make(order.options, for: order.handOff)
+        }) { PageView(page: $0) }
         // A new screen (home, reading, finished) starts at its top, wherever the last one was
         // scrolled to: deleting an export at the foot of the page left the first screen halfway
         // down. VoiceOver's focus moves there too, and a line that appears in orange is read out.
@@ -219,6 +226,7 @@ private struct HomeView: View {
         if !textSize.pinsStart {
             StartBar(title: "Start export", isFirst: engine.opensPageFirst) { Task { await engine.start() } }
         }
+        ReachChoice()
         VStack(spacing: 0) {
             Seam()
             StepRow(number: "01", title: "Add the Shortcut",
@@ -243,6 +251,8 @@ private struct HomeView: View {
 
 /// Where to read more. Opened in Safari: Unbubble itself makes no internet connection.
 struct HelpLinks: View {
+    @Environment(Pages.self) private var pages
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 24) { links }
@@ -252,6 +262,7 @@ struct HelpLinks: View {
     }
 
     @ViewBuilder private var links: some View {
+        Button { pages.page = .storage } label: { FootnoteLabel(text: "Storage") }
         Link(destination: URL(string: "https://thegreymirror.com/grey-mirror/unbubble")!) { FootnoteLabel(text: "Help") }
         Link(destination: URL(string: "https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md")!) { FootnoteLabel(text: "Privacy") }
         Link(destination: URL(string: "https://github.com/justlayme/unbubble")!) { FootnoteLabel(text: "Source code") }
@@ -285,6 +296,12 @@ private struct ReadingView: View {
             Figures(items: [("Stretches left", max(pass.windows.count - pass.index, 0).formatted()),
                             ("Saved so far", pass.bytes.formatted(.byteCount(style: .file)))])
         } else if count > 0 {
+            if engine.progress.floorMs != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: engine.progress.fraction).tint(Theme.signal).accessibilityLabel(title)
+                    if let left = engine.timeLeft, engine.phase == .reading { Note(words(left)) }
+                }
+            }
             HistoryGrid(days: engine.progress.days, reached: engine.reachedBack)
             VStack(alignment: .leading, spacing: 10) {
                 Figures(items: [("You", engine.mine.formatted()),
@@ -301,6 +318,12 @@ private struct ReadingView: View {
         if engine.phase == .opening { LoopbackNotice() }
         if engine.phase == .paused {
             PrimaryButton(title: hasStarted ? "Resume in Shortcuts" : "Start the run again") { Task { await engine.resume() } }
+            if let stretch = engine.skippable { SkipCard(stretch: stretch) }
+        }
+        // Before anything has arrived there is no place to keep, and Cancel does the same.
+        if engine.canPause, hasStarted {
+            QuietButton(title: "Pause") { engine.pauseReading() }
+                .accessibilityHint("Stops reading and keeps the place.")
         }
         if pass != nil {
             QuietButton(title: "Stop and keep these") { engine.stopFiles() }
@@ -319,12 +342,20 @@ private struct ReadingView: View {
     private var count: Int { pass == nil ? engine.messageCount : engine.savedFiles }
     private var hasStarted: Bool { engine.hasExport || pass != nil }
 
+    /// A guess from the pace so far, and said as one.
+    private func words(_ left: TimeInterval) -> String {
+        let minutes = Int((left / 60).rounded(.up))
+        if minutes <= 1 { return "About a minute left, at this pace." }
+        return minutes < 90 ? "About \(minutes) minutes left, at this pace." : "About \(Int((left / 3600).rounded())) hours left, at this pace."
+    }
+
     private var title: String {
         switch engine.phase {
         case .opening: "Opening Shortcuts"
         case .paused: "Paused"
         default:
             if pass != nil { "Saving photos and files" }
+            else if engine.progress.secondLook != nil { "Trying the skipped parts" }
             else if engine.progress.chat.isEmpty { "Reading your messages" }
             else { "Reading \(engine.progress.chat)" }
         }
@@ -339,10 +370,11 @@ private struct ReadingView: View {
     private var detail: String {
         switch engine.phase {
         case .opening: pass == nil ? "Tap Always Allow whenever \(deviceName) asks, then pick the conversation." : "Tap Always Allow whenever \(deviceName) asks."
-        case .paused: !hasStarted ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
+        case .paused: engine.isHeld ? "You paused it, and it waits for you. Everything so far is saved on this \(deviceName). Resume to carry on from there\(pass == nil && !engine.hasExport ? "." : ", or stop with what you have.")"
+            : !hasStarted ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
             : pass != nil ? "Nothing is lost. Every file so far is saved on this \(deviceName). Resume to carry on from there, or keep what you have."
             : "Nothing is lost. Everything so far is saved on this \(deviceName). Resume to carry on from there, or finish with what you have."
-        default: (engine.progress.stopMs == nil ? "" : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
+        default: (engine.progress.stopMs == nil ? "" : engine.progress.secondLook != nil ? "Going back for the skipped parts. " : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
             + "Keep this screen open, unlocked and plugged in: Unbubble finishes by itself. Shortcuts may flash up now and then, then brings you back. Your messages stay on this \(deviceName)."
         }
     }
@@ -351,7 +383,7 @@ private struct ReadingView: View {
 
 private struct FinishedView: View {
     @Environment(ExportEngine.self) private var engine
-    /// The reader's own date range (review, 2026-11-11: "declare the start and end date").
+    @Environment(Pages.self) private var pages
     /// The PDF was asked for before the chat's photos were.
     @State private var asksAboutPhotos = false
     @State private var asksWhichText = false
@@ -378,10 +410,8 @@ private struct FinishedView: View {
             }
             HistoryGrid(days: engine.progress.days)
             checks
-            if let oldest = engine.progress.oldest, let newest = engine.progress.newest,
-               !Calendar.current.isDate(Date(timeIntervalSince1970: oldest), inSameDayAs: Date(timeIntervalSince1970: newest)) {
-                dateRange(oldest: Date(timeIntervalSince1970: oldest), newest: Date(timeIntervalSince1970: newest))
-            }
+            // The reader's own dates (review, 2026-11-11: "declare the start and end date").
+            DatesChoice()
             VStack(spacing: 0) {
                 Seam()
                 // CSV leads (owner, 2026-11-11): it is the file The Grey Mirror
@@ -425,6 +455,12 @@ private struct FinishedView: View {
                 OptionRow(glyph: .folder, title: "Evidence package",
                           detail: "One .zip with the PDF, the spreadsheet, JSON\(savedFiles > 0 ? ", the photos and files" : ""), a log of how it was made, and a list to check that nothing in it has changed.") { export(.package) }
                 Seam()
+                OptionRow(glyph: .page, title: "See it first, and choose more",
+                          detail: "A preview of the pages, with ready-made choices for court or a spreadsheet: case details, page labels, time zone, text size, black and white. Print or copy from there too.") {
+                    copied = nil
+                    pages.page = .export
+                }
+                Seam()
             }
             .disabled(engine.maker.isBusy)
             if let made = engine.package { PackageCard(made: made) }
@@ -446,6 +482,16 @@ private struct FinishedView: View {
             greyMirror
             textimony
             lect
+            FloorCard()
+            VStack(spacing: 0) {
+                Seam()
+                LinkRow(title: "People", detail: people) { pages.page = .people }
+                Seam()
+                LinkRow(title: "Exhibit list", detail: "Files that go together, with their letters, dates and pages.") { pages.page = .exhibits }
+                Seam()
+                LinkRow(title: "Storage", detail: "What Unbubble keeps on this \(deviceName), and how to delete it.") { pages.page = .storage }
+                Seam()
+            }
             if let name = engine.pickedName {
                 QuietButton(title: "You are \(name). Change") { engine.pickReader(nil) }
             }
@@ -475,6 +521,7 @@ private struct FinishedView: View {
     /// What the reader should settle or know before making a file, the surest first.
     @ViewBuilder private var checks: some View {
         if engine.progress.isCut || engine.progress.againMs != nil { UnfinishedCard() }
+        MissedCard()
         if let match = engine.question {
             SamePersonCard(match: match)
         } else if !engine.whoToAsk.isEmpty {
@@ -508,7 +555,7 @@ private struct FinishedView: View {
             // Installed: the CSV goes to the share sheet, where the reader picks The Grey
             // Mirror themselves (nothing is sent until they do). Not installed: its App Store page.
             if greyMirrorInstalled {
-                PrimaryButton(title: "Open in The Grey Mirror") { export(.csv, asUsual: true) }
+                PrimaryButton(title: "Open in The Grey Mirror") { export(.csv) }
             } else {
                 PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
             }
@@ -565,25 +612,12 @@ private struct FinishedView: View {
     private var pass: FilePass? { engine.progress.files }
     private var savedFiles: Int { engine.savedFiles }
 
-    /// Export everything (the default), or only the days the reader picks.
-    private func dateRange(oldest: Date, newest: Date) -> some View {
-        @Bindable var engine = engine
-        return VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: $engine.someDates.animation()) {
-                Text("Only export some dates").font(.headline).foregroundStyle(Theme.ink)
-            }
-            .tint(Theme.signal)
-            .onChange(of: engine.someDates) { _, on in
-                if on { engine.fromDate = oldest; engine.toDate = newest }
-            }
-            if engine.someDates {
-                DatePicker("From", selection: $engine.fromDate, in: oldest...newest, displayedComponents: .date)
-                    .foregroundStyle(Theme.ink)
-                DatePicker("To", selection: $engine.toDate, in: oldest...newest, displayedComponents: .date)
-                    .foregroundStyle(Theme.ink)
-                Note("Every file below holds only the messages from these days.")
-            }
-        }
+    /// Whose messages are whose, said where it can be put right.
+    private var people: String {
+        let me = engine.names(of: .me).map(\.name).filter { !$0.isEmpty }
+        let mine = ListFormatter.localizedString(byJoining: Array(me.prefix(2))) + (me.count > 2 ? " and other names" : "")
+        let start = me.isEmpty ? "None of these messages could be told to be yours." : "You are \(mine). The other person is \(engine.chatName)."
+        return start + " Change that, or add a number or email."
     }
 
     private func fetchFiles() {
@@ -591,47 +625,26 @@ private struct FinishedView: View {
         Task { await engine.fetchFiles(within: days.map { $0.lowerBound...$0.upperBound }) }
     }
 
-    private var chosenDays: ExportOptions.Days? { engine.someDates ? ExportOptions.Days(from: engine.fromDate, to: engine.toDate) : nil }
+    /// One tap makes the usual file, whatever was last chosen on the export screen: only the
+    /// paper and the days carry over. The Grey Mirror reads the spreadsheet by its usual columns.
+    private func usual(_ format: ExportOptions.Format) -> ExportOptions {
+        var options = engine.options.usual(format)
+        options.days = engine.chosenDays
+        return options
+    }
 
-    /// The messages as text on this phone's own clipboard: it is not handed to the reader's
-    /// other devices, as nothing here leaves the phone unasked.
     private func copyText() {
-        var options = engine.options
-        options.days = chosenDays
-        let engine = engine, chosen = options
+        let engine = engine, options = usual(.text)
         copied = "Copying…"
         Task {
-            do {
-                let document = try await engine.document(chosen)
-                let text = await Task.detached(priority: .userInitiated) { Exporter.copied(document) }.value
-                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
-                copied = document.count == 0 ? "There are no messages on those dates."
-                    : "\(document.count == 1 ? "1 message" : "\(document.count.formatted()) messages") copied. You can paste on this \(deviceName) only."
-            } catch {
-                copied = "Couldn't copy the messages: \(error.localizedDescription)"
-            }
+            copied = await Clipboard.copy(engine, options)
             if let copied { AccessibilityNotification.Announcement(copied).post() }
         }
     }
 
-    /// `asUsual` leaves out whatever was chosen for files: The Grey Mirror reads Unbubble's
-    /// spreadsheet by its usual columns.
-    private func export(_ format: ExportOptions.Format, asUsual: Bool = false) {
+    private func export(_ format: ExportOptions.Format) {
         copied = nil
-        let title = switch format {
-        case .csv: "CSV"
-        case .pdf: "PDF"
-        case .bundle: "CSV with attachments"
-        case .text: "text file"
-        case .html: "web page"
-        case .json: "JSON"
-        case .package: "evidence package"
-        }
-        var options = asUsual ? ExportOptions() : engine.options
-        options.format = format
-        options.days = chosenDays
-        let engine = engine, chosen = options
-        engine.maker.make(title) { report in try await engine.file(chosen, progress: report) }
+        engine.make(usual(format))
     }
 }
 
@@ -641,13 +654,15 @@ private struct BalanceBar: View {
     let mine: Int
     let theirs: Int
 
-    var body: some View {
+    var body: some View { DrawnIn { bar(drawn: $0) } }
+
+    private func bar(drawn: Double) -> some View {
         GeometryReader { proxy in
             let total = max(1, mine + theirs)
-            let width = proxy.size.width - 2
+            let width = (proxy.size.width - 2) * drawn
             HStack(spacing: 2) {
                 Rectangle().fill(Theme.signal).frame(width: max(2, width * CGFloat(mine) / CGFloat(total)))
-                Rectangle().fill(Theme.ink.opacity(0.7))
+                Rectangle().fill(Theme.ink.opacity(0.7)).frame(width: max(0, width * CGFloat(theirs) / CGFloat(total)))
             }
         }
         .frame(height: 6)

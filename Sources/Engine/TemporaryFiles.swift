@@ -7,6 +7,8 @@ enum TemporaryFiles {
     static var messages: URL { folder("export-messages") }
     static var notes: URL { folder("export-notes") }
     static var incoming: URL { folder("incoming") }
+    /// Where iOS puts a copy of a file another app opens in this one.
+    static var handedOver: URL { URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory) }
 
     private static func folder(_ name: String) -> URL {
         let url = URL.temporaryDirectory.appending(path: name, directoryHint: .isDirectory)

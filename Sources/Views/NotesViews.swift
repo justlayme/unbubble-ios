@@ -198,6 +198,7 @@ struct NotesReadingView: View {
 // MARK: Finished
 
 struct NotesFinishedView: View {
+    @Environment(Pages.self) private var pages
     @Environment(NotesEngine.self) private var notes
 
     var body: some View {
@@ -235,6 +236,7 @@ struct NotesFinishedView: View {
                      : "\(blank.formatted()) notes came with a title and no text, as locked notes do. To get their text, open them in Notes, remove their locks and export again.")
             }
             Note("Photos, drawings and files inside notes stay in Notes; each file says how many a note has. Folders with the same name are put together.")
+            QuietButton(title: "Storage") { pages.page = .storage }
             DeleteButton(title: "Delete this notes export and start over", what: notes.countText) { notes.clear() }
         } else {
             Text("No notes came through").font(.title.weight(.semibold))

@@ -104,6 +104,14 @@ final class CaseToolsTests: XCTestCase {
         XCTAssertEqual(list.entries.map(\.conversation), ["Sam", "Trisha"])
         try list.remove(list.entries[0].id)
         XCTAssertEqual(ExhibitList(url: place).entries.count, 1)
+        // An exhibit that is edited can't take another's letter, whichever comes first.
+        try list.add(entry("D"))
+        var first = list.entries[0]
+        first.label = "D"
+        XCTAssertThrowsError(try list.add(first))
+        (first.label, first.about) = ("E", "The first week")
+        try list.add(first)
+        XCTAssertEqual(list.entries.map(\.label), ["E", "D"])
         // A list that can't be read is never written over.
         let bad = Data("not a list".utf8)
         try bad.write(to: place)

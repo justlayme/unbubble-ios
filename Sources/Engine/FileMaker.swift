@@ -118,7 +118,7 @@ final class FileMaker {
 }
 
 /// A finished file, with what the app knows of it once it is made.
-struct ExportFile: Identifiable, Sendable {
+struct ExportFile: Identifiable, Equatable, Sendable {
     let url: URL
     /// For a package: the SHA-256 of its list of files, to be written down apart from it.
     var manifest: String?
@@ -129,6 +129,7 @@ struct ExportFile: Identifiable, Sendable {
     /// What a declaration about it can have filled in.
     var facts: Declaration.Facts?
     var id: URL { url }
+    static func == (a: ExportFile, b: ExportFile) -> Bool { a.url == b.url && a.manifest == b.manifest }
 
     var isPDF: Bool { url.pathExtension.lowercased() == "pdf" }
     var bytes: Int { (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
