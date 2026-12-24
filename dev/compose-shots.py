@@ -112,10 +112,12 @@ def render(job):
     with tempfile.TemporaryDirectory() as tmp:
         source = os.path.join(tmp, 'page.html')
         open(source, 'w').write(page(slide, pad, folder, pages))
+        # Judged by the picture below, not by Chrome's exit: it can write one and then crash closing.
         subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', '--allow-file-access-from-files',
                         '--virtual-time-budget=4000', f'--user-data-dir={tmp}/profile', f'--screenshot={out}', f'--window-size={w},{h}', f'file://{source}'],
-                       check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     said = subprocess.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'hasAlpha', out], capture_output=True, text=True).stdout
+    assert open(out, 'rb').read().endswith(b'IEND\xaeB`\x82'), f'{out} is cut short'
     assert f'pixelWidth: {w}' in said and f'pixelHeight: {h}' in said and 'hasAlpha: no' in said, said
     return out
 
