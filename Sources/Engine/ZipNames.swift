@@ -59,10 +59,3 @@ enum ZipNames {
         return nil
     }
 }
-
-private extension Data {
-    /// A little-endian number of `count` bytes.
-    func number(_ offset: Int, _ count: Int) -> UInt64 {
-        (0..<count).reduce(0) { $0 | UInt64(self[startIndex + offset + $1]) << UInt64(8 * $1) }
-    }
-}
