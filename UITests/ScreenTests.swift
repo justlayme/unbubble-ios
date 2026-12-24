@@ -6,6 +6,8 @@ import XCTest
 class ScreenTests: XCTestCase {
     let api = "http://127.0.0.1:47821/v1"
     let token = "a11y-\(UUID().uuidString.prefix(8))"
+    /// What the app calls the device, on the screens that name it.
+    let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     let largest = "UICTContentSizeCategoryAccessibilityXXXL"
 
     override func setUp() {

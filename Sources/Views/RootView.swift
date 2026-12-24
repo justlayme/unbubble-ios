@@ -558,7 +558,7 @@ private struct FinishedView: View {
         let count = engine.messageCount.formatted()
         return OfferCard {
             SmallLabel(text: "The Grey Mirror", color: Theme.signal).accessibilityAddTraits(.isHeader)
-            Text("You have \(count) messages with \(chat). What do they say about you two?")
+            Text("You have \(count) \(engine.messageCount == 1 ? "message" : "messages") with \(chat). What \(engine.messageCount == 1 ? "does it" : "do they") say about you two?")
                 .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if engine.mine > 0, engine.theirs > 0 {
