@@ -4,7 +4,11 @@ import Foundation
 /// value nobody touched gives the same file as before, byte for byte in the CSV, which The
 /// Grey Mirror reads.
 struct ExportOptions: Codable, Equatable, Sendable {
-    enum Format: String, Codable, CaseIterable, Sendable { case pdf, csv, bundle, text, html, json }
+    enum Format: String, Codable, CaseIterable, Sendable {
+        case pdf, csv, bundle, text, html, json
+        /// All of them in one zip, with a list to check them by.
+        case package
+    }
 
     enum Layout: String, Codable, CaseIterable, Sendable {
         /// One message under another, as a record is read. How every PDF was made before 1.4.
@@ -225,6 +229,15 @@ struct ExportOptions: Codable, Equatable, Sendable {
     }
 
     var zone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? .current }
+
+    /// What a package holds whatever was chosen: the longer spreadsheet, which its column
+    /// guide is about, the page that says how to check it, and who the people are.
+    var forPackage: ExportOptions {
+        var options = self
+        (options.format, options.moreColumns, options.closingPage, options.manifest) = (.package, true, true, false)
+        if options.people.isEmpty { options.people = PersonField.allCases }
+        return options
+    }
 
     // MARK: Remembered
 

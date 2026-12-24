@@ -215,7 +215,8 @@ extension TranscriptPDF {
             ("Made with", document.madeWith ?? ""),
             ("How to check", "Work out the SHA-256 of the CSV that was made with this PDF and compare it with the one above. " + ExportDocument.hashHowTo),
             ("What it shows", ExportDocument.hashMeaning),
-            ("This PDF's own SHA-256", "A file cannot hold its own." + (document.options.manifest || pages.volumes.count > 1 ? " This one's is in Manifest.txt, beside it" : "")),
+            ("This PDF's own SHA-256", "A file cannot hold its own." + (document.options.format == .package ? " This one's is in \(Exporter.PackageName.list), beside it"
+                : document.options.manifest || pages.volumes.count > 1 ? " This one's is in Manifest.txt, beside it" : "")),
         ], from: y)
     }
 }

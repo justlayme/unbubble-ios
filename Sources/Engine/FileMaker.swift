@@ -21,7 +21,7 @@ final class FileMaker {
     var saving: ExportFile?
 
     private let name: String
-    private var work: Task<URL, Error>?
+    private var work: Task<ExportFile, Error>?
     private var background: UIBackgroundTaskIdentifier = .invalid
 
     var isBusy: Bool { progress != nil }
@@ -29,7 +29,7 @@ final class FileMaker {
     init(name: String) { self.name = name }
 
     /// `write` runs off the main thread and reports how far it has got.
-    func make(_ title: String, _ write: @escaping @Sendable (_ report: @escaping @Sendable (Double) -> Void) async throws -> URL) {
+    func make(_ title: String, _ write: @escaping @Sendable (_ report: @escaping @Sendable (Double) -> Void) async throws -> ExportFile) {
         guard !isBusy else { return }
         self.title = title
         progress = 0
@@ -49,12 +49,12 @@ final class FileMaker {
             let result = await work.result
             guard self.work == work else {
                 // Cancelled, with the export it was made from.
-                if let url = try? result.get() { try? FileManager.default.removeItem(at: url) }
+                if let made = try? result.get() { try? FileManager.default.removeItem(at: made.url) }
                 return
             }
             done()
             switch result {
-            case .success(let url): ready = ExportFile(url: url); file = ready
+            case .success(let made): ready = made; file = made
             case .failure(is CancellationError): break
             case .failure(let error): failure = "Couldn't make the \(title): \(error.localizedDescription)"
             }
@@ -99,7 +99,16 @@ final class FileMaker {
     }
 }
 
-struct ExportFile: Identifiable {
+/// A finished file, with what the app knows of it once it is made.
+struct ExportFile: Identifiable, Sendable {
     let url: URL
+    /// For a package: the SHA-256 of its list of files, to be written down apart from it.
+    var manifest: String?
+    /// For a PDF, or a package with one.
+    var pages: Int?
+    /// What a list of exhibits says about it.
+    var exhibit: ExhibitList.Entry?
+    /// What a declaration about it can have filled in.
+    var facts: Declaration.Facts?
     var id: URL { url }
 }

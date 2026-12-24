@@ -17,6 +17,8 @@ final class ExportLog {
         case retried, gap, skipped
         case joined, keptApart, picked
         case paused, finished, filesStarted, filesFinished, fileMade
+        /// A number or email was added to a person or taken off again. Which one is not written down.
+        case detailAdded, detailRemoved
     }
 
     struct Versions: Codable, Equatable, Sendable {
@@ -33,6 +35,8 @@ final class ExportLog {
         var format: String
         var bytes: Int
         var sha256: String
+        /// For a package, the SHA-256 of its list of files: the number to write down.
+        var manifest: String?
         var messages: Int
         /// The numbers of its first and last message in the whole chat.
         var first: Int?
@@ -174,6 +178,9 @@ final class ExportLog {
                 let file = entry.file
                 what = "Made a file (\(file?.format ?? "")): \(file?.messages ?? 0) messages"
                     + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")"
+                    + (file?.manifest.map { ". SHA-256 of its \(Exporter.PackageName.list) \($0)" } ?? "")
+            case .detailAdded: what = "The person exporting added a contact detail: \(note)"
+            case .detailRemoved: what = "The person exporting took off a contact detail they had added: \(note)"
             case nil: what = entry.event
             }
             lines.append("\(time.string(from: Date(timeIntervalSince1970: entry.at)))  \(what)")

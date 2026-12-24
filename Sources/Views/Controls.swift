@@ -185,6 +185,7 @@ struct FileBar: View {
                 Text("Save it to Files to keep it: \(ready.url.lastPathComponent)")
                     .font(.footnote).foregroundStyle(Theme.soft)
                     .fixedSize(horizontal: false, vertical: true)
+                if ready.manifest != nil { Text("Then write down its number, on this page under the files.").font(.footnote).fixedSize(horizontal: false, vertical: true) }
                 PrimaryButton(title: "Save to Files") { maker.save() }
                     .accessibilityIdentifier("save-to-files")
                 HStack {

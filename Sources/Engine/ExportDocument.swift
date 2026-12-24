@@ -53,6 +53,7 @@ final class ExportDocument: Sendable {
     }
 
     init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = []) {
+        let options = options.format == .package ? options.forPackage : options
         self.options = options
         self.log = log
         let zone = options.zone

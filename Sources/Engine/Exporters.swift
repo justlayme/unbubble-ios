@@ -41,14 +41,15 @@ enum Exporter {
     }
 
     /// The file the reader asked for.
-    static func file(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> URL {
+    static func file(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> ExportFile {
         switch document.options.format {
-        case .pdf: try pdf(document, progress: progress)
-        case .csv: try csv(document)
-        case .bundle: try bundle(document)
-        case .text: try text(document)
-        case .html: try html(document, progress: progress)
-        case .json: try json(document)
+        case .pdf: try paged(document, progress: progress)
+        case .csv: ExportFile(url: try csv(document))
+        case .bundle: ExportFile(url: try bundle(document))
+        case .text: ExportFile(url: try text(document))
+        case .html: ExportFile(url: try html(document, progress: progress))
+        case .json: ExportFile(url: try json(document))
+        case .package: try package(document, progress: progress)
         }
     }
 
@@ -242,35 +243,50 @@ enum Exporter {
     /// One PDF, or a zip of its volumes with their CSV and a list of them all, when it is long
     /// or that was asked for.
     static func pdf(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
+        try paged(document, progress: progress).url
+    }
+
+    private static func paged(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void) throws -> ExportFile {
         guard document.count > 0 else { throw Failure.nothing }
-        let name = base(document), pdf = TranscriptPDF(document)
+        let name = base(document)
         if !document.options.manifest, document.options.pagesPerVolume == nil {
-            return try pdf.write(progress: progress) { _, _ in destination(name, "pdf") }.files[0]
+            let made = try TranscriptPDF(document).write(progress: progress) { _, _ in destination(name, "pdf") }
+            return ExportFile(url: made.files[0], pages: made.pages.count)
         }
         let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: work) }
         let folder = work.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let made = try pdf.write(progress: progress) { pages, volume in
-            let count = pages.volumes.count, digits = String(count).count
-            return destination(count == 1 ? name : name + " - Volume " + String(format: "%0\(digits)d", volume + 1) + " of \(count)", "pdf", in: folder)
-        }
+        let made = try volumes(document, named: name, in: folder, progress: progress)
         if made.files.count == 1, !document.options.manifest {
             // Not long enough for a second volume: the one file it always was.
             let url = destination(name, "pdf")
             try FileManager.default.removeItem(at: url)
-            try FileManager.default.moveItem(at: made.files[0], to: url)
-            return url
+            try FileManager.default.moveItem(at: made.files[0].url, to: url)
+            return ExportFile(url: url, pages: made.pages)
         }
         let sheet = folder.appending(path: "\(name).csv")
         try FileManager.default.moveItem(at: try csv(document), to: sheet)
-        try Data(manifest(document, made.files.enumerated().map { volume, url in
+        try Data(manifest(document, made.files + [(sheet, "The same messages as a spreadsheet. Its SHA-256 is the one printed in the PDF")]).utf8)
+            .write(to: folder.appending(path: "Manifest.txt"))
+        return ExportFile(url: try zipped(folder, to: destination(name, "zip")), pages: made.pages)
+    }
+
+    /// The PDF in one file or more, what each of them holds, and the pages of them all.
+    static func volumes(_ document: ExportDocument, named name: String, in folder: URL,
+                        progress: @escaping @Sendable (Double) -> Void) throws -> (files: [(url: URL, what: String)], pages: Int) {
+        let pdf = TranscriptPDF(document)
+        let made = try pdf.write(progress: progress) { pages, volume in
+            let count = pages.volumes.count, digits = String(count).count
+            return destination(count == 1 ? name : name + " - Volume " + String(format: "%0\(digits)d", volume + 1) + " of \(count)", "pdf", in: folder)
+        }
+        let files = made.files.enumerated().map { volume, url in
             let held = pdf.held(made.pages, volume), pages = made.pages.volumes[volume]
-            return (url, "Pages \(pages.lowerBound + 1) to \(pages.upperBound) of \(made.pages.count), "
+            return (url: url, what: "Pages \(pages.lowerBound + 1) to \(pages.upperBound) of \(made.pages.count), "
                 + "messages No. \(document[held.first].number) to No. \(document[held.last].number)"
                 + (document.options.bates.map { ", labels \($0.label(page: pages.lowerBound)) to \($0.label(page: pages.upperBound - 1))" } ?? ""))
-        } + [(sheet, "The same messages as a spreadsheet. Its SHA-256 is the one printed in the PDF")]).utf8).write(to: folder.appending(path: "Manifest.txt"))
-        return try zipped(folder, to: destination(name, "zip"))
+        }
+        return (files, made.pages.count)
     }
 
     /// The files of a record with their SHA-256, for whoever is handed them. The last lines

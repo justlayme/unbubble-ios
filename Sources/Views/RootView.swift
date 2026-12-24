@@ -236,6 +236,7 @@ private struct HomeView: View {
         if !engine.opensPageFirst {
             AddAgainButton(title: "Add the Shortcut again", shortcut: ExportEngine.shortcutName) { Task { await engine.addShortcut() } }
         }
+        CheckButton()
         HelpLinks()
     }
 }
@@ -421,8 +422,13 @@ private struct FinishedView: View {
                               + "Goes back through this conversation for its photos, videos and files. They stay on this \(deviceName) until you export them.") { fetchFiles() }
                     Seam()
                 }
+                OptionRow(glyph: .folder, title: "Evidence package",
+                          detail: "One .zip with the PDF, the spreadsheet, JSON\(savedFiles > 0 ? ", the photos and files" : ""), a log of how it was made, and a list to check that nothing in it has changed.") { export(.package) }
+                Seam()
             }
             .disabled(engine.maker.isBusy)
+            if let made = engine.package { PackageCard(made: made) }
+            if Declaration.isOn, let ready = engine.maker.ready, ready.facts != nil { DeclarationButton(file: ready) }
             if let copied { Note(copied) }
             if let line = engine.filesNote { Note(line) }
             if engine.hasFilesMissing {
@@ -450,6 +456,7 @@ private struct FinishedView: View {
             if let read = engine.progress.readAt {
                 Note("Read from this \(deviceName) on \(Date(timeIntervalSince1970: read).formatted(date: .abbreviated, time: .shortened)).")
             }
+            CheckButton()
             DeleteButton(title: "Delete this export and start over", what: engine.countText) { engine.clear() }
         } else {
             Text("No messages came through").font(.title.weight(.semibold))
@@ -618,6 +625,7 @@ private struct FinishedView: View {
         case .text: "text file"
         case .html: "web page"
         case .json: "JSON"
+        case .package: "evidence package"
         }
         var options = asUsual ? ExportOptions() : engine.options
         options.format = format

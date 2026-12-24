@@ -135,6 +135,10 @@ final class ExportEngine {
     /// What the last look for photos and files came to, when there is something to say.
     private(set) var filesNote: String?
     let maker = FileMaker(name: "messages file")
+    /// The last package made of this export, as the log has it: the number to write down stays
+    /// on the screen after the package itself has been shared.
+    private(set) var package: ExportLog.Entry?
+    let exhibits = ExhibitList()
     /// The reader's own dates for the files, kept while they look at the other tab.
     var someDates = false
     var fromDate = Date()
@@ -223,7 +227,14 @@ final class ExportEngine {
             phase = saved.finished && !isFetchingFiles ? .finished : (saved.read > 0 ? .paused : .idle)
             if !saved.finished { preloadStored() }
             if saved.read > 0, !log.exists { log.add(.init(.startsLate)) }
-            if phase == .finished { reviewing = Task { await review() } }
+            if phase == .finished {
+                reviewing = Task { await review() }
+                let url = log.url, export = export
+                Task {
+                    let last = await Task.detached { ExportLog.entries(url).last { $0.file?.manifest != nil } }.value
+                    if package == nil, export == self.export { package = last }
+                }
+            }
         }
         receiver.onActivity = { [weak self] in Task { @MainActor in self?.lastDelivery = Date() } }
         receiver.start { request in await self.handle(request) }
@@ -659,6 +670,7 @@ final class ExportEngine {
         files = [:]
         savedFiles = 0
         filesNote = nil
+        package = nil
         relaunches = false
         errorLine = nil
     }
@@ -1345,7 +1357,9 @@ final class ExportEngine {
         let second = Int(date.timeIntervalSince1970)
         if files[second]?.contains(where: { $0.bytes == bytes && $0.file.hasSuffix(name) }) == true { return ok }
         let target = folder.appending(path: name)
-        let unique = FileManager.default.fileExists(atPath: target.path) ? folder.appending(path: "\(UUID().uuidString.prefix(6))-\(name)") : target
+        // On a Mac or a PC, "IMG.jpg" and "img.jpg" can't be in one folder: one would replace the other.
+        let isTaken = FileManager.default.fileExists(atPath: target.path) || files[second]?.contains { $0.file.lowercased() == name.lowercased() } == true
+        let unique = isTaken ? folder.appending(path: "\(UUID().uuidString.prefix(6))-\(name)") : target
         guard (try? FileManager.default.moveItem(at: temp, to: unique)) != nil else { return ok }
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: unique.path)
         append(SavedAttachment(time: date.timeIntervalSince1970, file: unique.lastPathComponent, bytes: bytes, name: header("x-unbubble-name")))
@@ -1433,22 +1447,86 @@ final class ExportEngine {
     }
 
     /// Makes one file and writes down that it was made.
-    nonisolated func file(_ options: ExportOptions, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    nonisolated func file(_ options: ExportOptions, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
         let export = await export
         let document = try await document(options)
-        let url = try Exporter.file(document, progress: progress)
-        let isEmpty = document.count == 0
+        var file = try Exporter.file(document, progress: progress)
+        let url = file.url, sum = try Exporter.fingerprint(of: url), isEmpty = document.count == 0, options = document.options
+        file.exhibit = Self.exhibit(document, file: file, sha256: sum)
+        file.facts = Declaration.facts(document, file: file, sha256: sum)
         let made = ExportLog.MadeFile(
             format: options.format.rawValue, bytes: (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0,
-            sha256: (try? Exporter.fingerprint(of: url)) ?? "", messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
+            sha256: sum, manifest: file.manifest, messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
             last: isEmpty ? nil : document[document.count - 1].wholeNumber, days: options.days, options: options.forAnyChat)
         await wrote(made, of: export)
-        return url
+        return file
+    }
+
+    /// What the list of exhibits would say about a file.
+    nonisolated private static func exhibit(_ document: ExportDocument, file: ExportFile, sha256: String) -> ExhibitList.Entry? {
+        guard document.count > 0 else { return nil }
+        let options = document.options
+        return .init(label: ExhibitList.plain(options.exhibit), conversation: document.record.chat, first: document.span?.first, last: document.span?.last,
+                     timeZone: document.zone.identifier, messages: document.count, firstNumber: document[0].number, lastNumber: document[document.count - 1].number,
+                     pages: file.pages, bates: file.pages == nil ? nil : options.bates, file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest,
+                     madeAt: Date().timeIntervalSince1970, caseName: options.caseName, caseNumber: options.caseNumber, preparedBy: options.exporter)
+    }
+
+    /// A draft about a file this app has just made. None while drafts are switched off.
+    nonisolated func declaration(_ kind: Declaration.Kind, about file: ExportFile, as form: Declaration.Form) async throws -> ExportFile {
+        guard Declaration.isOn else { throw Declaration.Failure.off }
+        guard let facts = file.facts else { throw Exporter.Failure.nothing }
+        return try Declaration.file(kind, facts, as: form)
     }
 
     /// Nothing is added to the log of an export that was deleted meanwhile.
     private func wrote(_ file: ExportLog.MadeFile, of export: UUID) {
-        if export == self.export { log.add(.init(.fileMade, file: file)) }
+        guard export == self.export else { return }
+        let entry = ExportLog.Entry(.fileMade, file: file)
+        log.add(entry)
+        if file.manifest != nil { package = entry }
+    }
+
+    // MARK: People
+
+    /// The numbers and emails known for a person, and where each came from.
+    func details(of side: Sides.Side) -> [PersonDetail] { (messagesDetails + progress.details).filter { $0.side == side } }
+
+    /// What the messages themselves carry: a sender or a conversation that is a number or an email.
+    private var messagesDetails: [PersonDetail] {
+        let sides = sides
+        let senders = progress.labels.keys.sorted().map { (label: progress.shown[$0] ?? $0, side: sides.side(of: $0)) }
+        let chat = progress.names.map { (label: $0, side: Sides.Side.them) }
+        var found: [PersonDetail] = []
+        for (label, side) in chat + senders where side != .unknown && Sides.isHandle(Sides.normalized(label)) && !Sides.matcher(found.map(\.value))(label) {
+            found.append(PersonDetail(side: side, value: label.trimmingCharacters(in: .whitespacesAndNewlines), source: .messages))
+        }
+        return found
+    }
+
+    /// Adds what the reader typed, or tapped on a card in Contacts. It changes no message and
+    /// no side: it is printed beside the person's name, with where it came from.
+    @discardableResult
+    func addDetail(_ typed: String, to side: Sides.Side, from source: PersonDetail.Source) -> PersonEntry.Outcome {
+        let outcome = PersonEntry.add(typed, to: side, source: source, in: &progress.details, known: messagesDetails)
+        if case .added(let detail) = outcome { write(detail, .detailAdded) }
+        return outcome
+    }
+
+    /// Takes off one the reader added. What came with the messages stays.
+    func removeDetail(_ detail: PersonDetail) {
+        guard detail.source != .messages, progress.details.contains(detail) else { return }
+        PersonEntry.remove(detail, from: &progress.details)
+        write(detail, .detailRemoved)
+    }
+
+    /// The log goes along in a package, so it says that something was added and not what: a
+    /// number typed by mistake and taken off again is nobody's business.
+    private func write(_ detail: PersonDetail, _ event: ExportLog.Event) {
+        let what = detail.value.contains("@") ? "an email" : "a number"
+        let whom = detail.side == .me ? "the \(deviceName)'s owner" : "the other person"
+        log.add(.init(event, note: "\(what) for \(whom), \(detail.source == .contacts ? "picked from Contacts" : "typed in")"))
+        save()
     }
 
     #if DEBUG
