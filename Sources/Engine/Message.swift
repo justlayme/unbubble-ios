@@ -181,6 +181,8 @@ struct PersonDetail: Codable, Sendable, Equatable {
     let side: Sides.Side
     let value: String
     let source: Source
+    /// When the reader added it, in seconds since 1970.
+    var added: TimeInterval?
 }
 
 /// Where a read has got to, saved after every block so a stopped run resumes.

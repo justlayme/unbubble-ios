@@ -111,7 +111,7 @@ extension Exporter {
     private struct Head: Encodable {
         struct Person: Encodable {
             struct Name: Encodable { let name: String; let messages: Int; let howKnown: String }
-            struct Detail: Encodable { let value: String; let source: String }
+            struct Detail: Encodable { let value: String; let source: String; let addedAt: String? }
             let name: String, side: String, messages: Int
             let namesGiven: [Name]
             let details: [Detail]?
@@ -194,7 +194,9 @@ extension Exporter {
             people: document.people.map { person in
                 .init(name: person.name, side: word(person.side), messages: person.messages,
                       namesGiven: person.given.map { .init(name: $0.label, messages: $0.messages, howKnown: words($0.basis)) },
-                      details: options.people.contains(.contact) || options.moreColumns ? person.details.map { .init(value: $0.value, source: words($0.source)) } : nil)
+                      details: options.people.contains(.contact) || options.moreColumns ? person.details.map { detail in
+                          .init(value: detail.value, source: words(detail.source), addedAt: detail.added.map { stamp.string(from: Date(timeIntervalSince1970: $0)) })
+                      } : nil)
             },
             missing: .init(unreadable: record.unread, busyStretches: record.capped, scheduledLeftOut: document.scheduledLeftOut, attachments: counts.attachmentsWithout,
                            notRead: document.gaps.map { span($0.from, $0.to) }, skippedByChoice: document.skipped.filter { $0.what == .messages }.map { span($0.from, $0.to) },
