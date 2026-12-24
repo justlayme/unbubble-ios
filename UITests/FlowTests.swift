@@ -152,6 +152,23 @@ final class FlowTests: ScreenTests {
         bring(zip, into: app)
         attach(app, "photos, all of them")
         XCTAssertFalse(app.buttons["Get the rest of the files"].exists)
+        // They are in the gallery, to open one and to take them all away.
+        let gallery = app.buttons["Photos, files and links"]
+        bring(gallery, into: app)
+        gallery.tap()
+        let zipped = app.buttons["gallery-zip"], item = app.descendants(matching: .any)["gallery-item"].firstMatch
+        XCTAssertTrue(zipped.waitForExistence(timeout: 20))
+        audit(app, "gallery")
+        attach(app, "gallery")
+        bring(item, into: app)
+        item.tap()
+        XCTAssertTrue(app.buttons["Save to Files"].waitForExistence(timeout: 10))
+        attach(app, "a file, opened")
+        app.buttons["Previous"].tap()
+        app.buttons.matching(identifier: "Done").allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        XCTAssertTrue(zipped.waitForExistence(timeout: 10))
+        zipped.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 30))
     }
 
     /// The bar for a finished file too big for most mail, with every button it has, on the smallest
