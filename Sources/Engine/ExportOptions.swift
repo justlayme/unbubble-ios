@@ -239,6 +239,43 @@ struct ExportOptions: Codable, Equatable, Sendable {
         return options
     }
 
+    // MARK: Presets
+
+    /// A place to start from. Each sets how the file looks and what it holds, and leaves what
+    /// was typed or picked for this chat: its dates, its case, and the paper in the printer.
+    enum Preset: String, CaseIterable, Sendable { case simple, court, spreadsheet, everything }
+
+    func applying(_ preset: Preset) -> ExportOptions {
+        var next = ExportOptions()
+        next.paper = paper
+        (next.exporter, next.caseName, next.caseNumber, next.exhibit, next.days) = (exporter, caseName, caseNumber, exhibit, days)
+        switch preset {
+        case .simple: break
+        case .spreadsheet: (next.format, next.moreColumns) = (.csv, true)
+        case .court, .everything:
+            next.header = [.caseName, .caseNumber, .exhibit, .documentID]
+            next.numbering = .wholeChat
+            next.people = PersonField.allCases
+            next.attachments = .appendix
+            next.closingPage = true
+            // Written another way for its own reasons, a time zone stays on a record.
+            (next.timeZone, next.bates) = (timeZone, bates)
+            if preset == .everything { (next.format, next.moreColumns, next.includesScheduled) = (.package, true, true) }
+        }
+        return next
+    }
+
+    /// The preset these choices come to, or nil once one of them was changed.
+    var preset: Preset? { Preset.allCases.first { applying($0) == self } }
+
+    /// The file as the app has always made it, for the days that were picked: what one tap on
+    /// a format gives, whatever was chosen for a file made another way.
+    func usual(_ format: Format) -> ExportOptions {
+        var options = applying(.simple).forAnyChat
+        (options.format, options.days) = (format, days)
+        return options
+    }
+
     // MARK: Remembered
 
     /// Without what belongs to one chat. Its dates or its case number on another chat's file

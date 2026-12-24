@@ -69,8 +69,12 @@ enum Exporter {
         return "Unbubble - \(safe) - \(from) to \(to)"
     }
 
+    /// Where a preview writes: a finished file of the same name may be waiting to be shared.
+    @TaskLocal static var place: URL?
+
     /// Created empty with complete-unless-open protection, which the writers keep.
-    static func destination(_ name: String, _ suffix: String, in folder: URL = TemporaryFiles.messages) -> URL {
+    static func destination(_ name: String, _ suffix: String, in folder: URL? = nil) -> URL {
+        let folder = folder ?? place ?? TemporaryFiles.messages
         let url = folder.appending(path: "\(name).\(suffix)")
         try? FileManager.default.removeItem(at: url)
         FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
@@ -119,7 +123,7 @@ enum Exporter {
     }
 
     /// The whole CSV, a piece at a time: the PDF prints the fingerprint of the same bytes.
-    private static func spreadsheet(_ document: ExportDocument, _ write: (Data) throws -> Void) throws {
+    static func spreadsheet(_ document: ExportDocument, _ write: (Data) throws -> Void) throws {
         guard document.count > 0 else { throw Failure.nothing }
         let hasMore = document.options.moreColumns
         try write(Data([0xEF, 0xBB, 0xBF]))

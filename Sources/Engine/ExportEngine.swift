@@ -153,6 +153,7 @@ final class ExportEngine {
     var someDates = false
     var fromDate = Date()
     var toDate = Date()
+    var chosenDays: ExportOptions.Days? { someDates ? ExportOptions.Days(from: fromDate, to: toDate) : nil }
     /// The name still owed its newest messages, when the read was stopped before that.
     var owedName: String? { progress.finished && progress.againMs != nil ? progress.also.last : nil }
     /// Apple's page comes before the first run, and not again unless the Shortcut is missing.
@@ -1557,6 +1558,13 @@ final class ExportEngine {
         return try MessageFile.read(Self.recordsURL)
     }
 
+    /// Deletes the finished files that are still in the app. Copies saved or shared stay where they went.
+    func deleteMadeFiles() {
+        guard !maker.isBusy else { return }
+        maker.cancel()
+        TemporaryFiles.empty(TemporaryFiles.messages)
+    }
+
     /// What a file is made from. Cheap, and on the main actor: the reading itself is
     /// `ExportRecord.load`, which runs off it.
     func recordSource() -> ExportRecord.Source {
@@ -1583,6 +1591,20 @@ final class ExportEngine {
         let record = try await record()
         let url = log.url
         return await Task.detached(priority: .userInitiated) { ExportDocument(record, options: options, log: ExportLog.entries(url)) }.value
+    }
+
+    /// The first of a file, before it is made. Nothing is kept or written down.
+    nonisolated func preview(_ options: ExportOptions) async throws -> ExportPreview {
+        let document = try await document(ExportPreview.options(options))
+        let work = Task.detached(priority: .userInitiated) { try ExportPreview.make(document) }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// The messages as they are pasted, and how many there are.
+    nonisolated func copied(_ options: ExportOptions) async throws -> (text: String, count: Int) {
+        let document = try await document(options)
+        guard document.count > 0 else { throw Exporter.Failure.nothing }
+        return await Task.detached(priority: .userInitiated) { (Exporter.copied(document), document.count) }.value
     }
 
     /// Makes one file and writes down that it was made.
@@ -1627,6 +1649,24 @@ final class ExportEngine {
     }
 
     // MARK: People
+
+    /// The names in this chat that could be the reader's: every sender but the ones the chat
+    /// itself goes by. More than one, and the app may have taken the wrong one.
+    var readerChoices: [(label: String, name: String, messages: Int)] {
+        let isChat = Sides.matcher(progress.names)
+        return progress.labels.filter { !$0.key.isEmpty && $0.key != Sides.noSender && !isChat($0.key) }
+            .sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+            .map { ($0.key, (progress.shown[$0.key] ?? $0.key).trimmingCharacters(in: .whitespacesAndNewlines), $0.value) }
+    }
+
+    /// The names on one side's messages, busiest first, with how each is known.
+    func names(of side: Sides.Side) -> [(name: String, messages: Int, basis: Sides.Basis)] {
+        let sides = sides
+        return progress.labels.filter { sides.side(of: $0.key) == side }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { label, count in
+            let shown = label == Sides.noSender ? "" : (progress.shown[label] ?? label).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (shown, count, side == .unknown ? .unknown : sides.basis(of: shown))
+        }
+    }
 
     /// The numbers and emails known for a person, and where each came from.
     func details(of side: Sides.Side) -> [PersonDetail] { (messagesDetails + progress.details).filter { $0.side == side } }

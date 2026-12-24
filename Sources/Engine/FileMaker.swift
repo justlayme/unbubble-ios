@@ -19,6 +19,12 @@ final class FileMaker {
     private(set) var ready: ExportFile?
     /// The finished file, while the Files picker is up to save a copy of it.
     var saving: ExportFile?
+    /// A finished PDF on its way to a printer, and a finished package with its result to show.
+    var printing: ExportFile?
+    var showing: ExportFile?
+
+    /// Where a file goes the moment it is made.
+    enum HandOff: Sendable { case share, print, show }
 
     private let name: String
     private var work: Task<ExportFile, Error>?
@@ -29,14 +35,14 @@ final class FileMaker {
     init(name: String) { self.name = name }
 
     /// `write` runs off the main thread and reports how far it has got.
-    func make(_ title: String, _ write: @escaping @Sendable (_ report: @escaping @Sendable (Double) -> Void) async throws -> ExportFile) {
+    func make(_ title: String, for handOff: HandOff = .share, _ write: @escaping @Sendable (_ report: @escaping @Sendable (Double) -> Void) async throws -> ExportFile) {
         guard !isBusy else { return }
         self.title = title
         progress = 0
         failure = nil
         file = nil
         ready = nil
-        saving = nil
+        (saving, printing, showing) = (nil, nil, nil)
         // Saved photos can't be read while the phone is locked, and iOS stops an app it has
         // put away: the screen stays on, and a minute in the background is asked for.
         IdleTimer.hold(name, true)
@@ -54,7 +60,13 @@ final class FileMaker {
             }
             done()
             switch result {
-            case .success(let made): ready = made; file = made
+            case .success(let made):
+                ready = made
+                switch handOff {
+                case .share: file = made
+                case .print: printing = made
+                case .show: showing = made
+                }
             case .failure(is CancellationError): break
             case .failure(let error): failure = "Couldn't make the \(title): \(error.localizedDescription)"
             }
@@ -66,7 +78,7 @@ final class FileMaker {
         done()
         file = nil
         ready = nil
-        saving = nil
+        (saving, printing, showing) = (nil, nil, nil)
         failure = nil
     }
 
@@ -77,6 +89,12 @@ final class FileMaker {
 
     /// Opens the Files picker to save a copy of the finished file where the reader chooses.
     func save() { if let ready { saving = ready } }
+
+    /// Hands the finished PDF to a printer.
+    func printReady() { if let ready, ready.isPDF { printing = ready } }
+
+    /// Opens a finished package's result again.
+    func show() { if let ready { showing = ready } }
 
     /// The reader is done with the finished file. It stays in the app's temporary folder
     /// until the export is deleted or the app next starts.
@@ -111,4 +129,9 @@ struct ExportFile: Identifiable, Sendable {
     /// What a declaration about it can have filled in.
     var facts: Declaration.Facts?
     var id: URL { url }
+
+    var isPDF: Bool { url.pathExtension.lowercased() == "pdf" }
+    var bytes: Int { (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+    /// Many mail services turn away more than 20 to 25 MB.
+    static let mostForEmail = 20_000_000
 }
