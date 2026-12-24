@@ -535,6 +535,10 @@ private struct FinishedView: View {
                 Seam()
                 LinkRow(title: "Read and search this chat", detail: "Every message on this \(deviceName), with your bookmarks. You can also leave out what a file should not show.") { pages.page = .reader(nil) }
                 Seam()
+                LinkRow(title: "Photos, files and links", detail: "By kind, to look at, or to take away in one zip.") { pages.page = .gallery }
+                Seam()
+                LinkRow(title: "Statistics", detail: "Who writes more and when, the longest silence, and a picture to share with no names on it unless you say so.") { pages.page = .statistics }
+                Seam()
                 LinkRow(title: "Read newer messages", detail: "Adds what has come since\(engine.progress.readAt.map { " " + Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) } ?? " the last time") to this same chat.") { Task { await engine.readNewer() } }
                     .disabled(engine.maker.isBusy)
                 Seam()

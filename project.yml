@@ -50,6 +50,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         LSApplicationQueriesSchemes: [shortcuts, greymirror]
         BGTaskSchedulerPermittedIdentifiers: [me.justlay.unbubble.export.*]
+        # The share sheet offers Save Image for a photo from a chat, and closes the app without this.
+        NSPhotoLibraryAddUsageDescription: "Saves a photo or a statistics picture you chose to share in your photo library. Unbubble can't see your photos."
         UILaunchScreen: {}
         # iPhone turns to landscape; iPad takes every orientation and, without
         # UIRequiresFullScreen, resizes in Split View, Slide Over and Stage Manager.

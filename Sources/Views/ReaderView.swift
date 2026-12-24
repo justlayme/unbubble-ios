@@ -1,503 +1,317 @@
-import ImageIO
-import QuickLook
 import SwiftUI
 
-/// The open chat, to be read here: all of its messages, a search through them, bookmarks, and
-/// what files are to leave out.
+/// The open chat, to be read here: all of its messages as bubbles, a jump to any day, a search
+/// through them one result after another, bookmarks, and what files are to leave out.
 struct ReaderView: View {
     @Environment(ExportEngine.self) private var engine
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     let opensAt: Marks.Message?
-    @State private var record: ExportRecord?
+    @State private var reader = ChatReader()
     @State private var failure: String?
-    /// The messages on the page. A chat can have a hundred thousand, so they come in parts.
-    @State private var range = 0..<0
-    @State private var refs: [Int: Marks.Message] = [:]
-    /// The marked messages' places in the chat.
-    @State private var marked: [(index: Int, bookmark: Marks.Bookmark)] = []
+    @State private var mode = Mode.chat
     @State private var query = SearchIndex.Query()
     @State private var results: SearchIndex.Results?
     @State private var show = Show.all
-    @State private var goal: Int?
-    @State private var redacts: RedactView.Target?
-    @State private var noted: Marks.Message?
-    @State private var labels: Marks.Message?
-    @State private var typed = ""
-    @State private var preview: URL?
+    @State private var up: Up?
+    @State private var ask: MessageAsk?
+    @State private var opened: MediaViewer.Opening?
     @State private var said: String?
-    @Environment(\.dismiss) private var dismiss
+    @State private var isStepping = false
 
-    private enum Show: Hashable { case all, bookmarks, label(String) }
-    private static let part = 200
+    private enum Mode { case chat, search, bookmarks }
+    private enum Show: Hashable { case all, label(String) }
+
+    /// A page over this one.
+    private enum Up: Identifiable, Hashable {
+        case details(Int), calendar, gallery, statistics
+        var id: Self { self }
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) { content(proxy) }
-                        .frame(maxWidth: 600, alignment: .leading)
-                        .padding(22)
-                        .frame(maxWidth: .infinity)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: goal) { _, index in
-                    guard let index else { return }
-                    Task {
-                        // The part it is in has to be on the page first.
-                        try? await Task.sleep(for: .milliseconds(60))
-                        proxy.scrollTo(index, anchor: .center)
-                        goal = nil
+            VStack(spacing: 0) {
+                if reader.record != nil {
+                    top
+                    ZStack {
+                        // Kept under the other pages, so that the place in it is kept too.
+                        chat.accessibilityHidden(mode != .chat)
+                        if mode == .search { page { search } }
+                        if mode == .bookmarks { page { bookmarks } }
                     }
+                    if mode == .chat, let find = reader.find { FindBar(find: find, isBusy: isStepping, step: step, list: { mode = .search }, end: { reader.endFind(); query = .init() }) }
+                } else {
+                    page { opening }
                 }
             }
             .background(Theme.ground.ignoresSafeArea())
             .foregroundStyle(Theme.ink)
             .navigationTitle(engine.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if reader.count > 0 { ToolbarItem(placement: .topBarLeading) { places } }
+            }
         }
         .preferredColorScheme(.dark)
         .presentationSizing(.page)
-        .quickLookPreview($preview)
-        .sheet(item: $redacts) { RedactView(target: $0, record: record) }
-        .alert("A note on this message", isPresented: Binding(get: { noted != nil }, set: { if !$0 { noted = nil } }), presenting: noted) { ref in
-            TextField("Only for you. It is in no file.", text: $typed)
-            Button("Cancel", role: .cancel) {}
-            Button("Keep") { mark(ref) { $0.note = typed } }
+        .sheet(item: $up) { up in
+            switch up {
+            case .details(let index): MessageDetailsView(reader: reader, index: index)
+            case .calendar: if let days = reader.days { CalendarView(days: days, at: reader.dayInSight, bookmarks: reader.marked.map(\.index)) { reader.jump(to: $0.first); mode = .chat } }
+            case .gallery: GalleryView { reader.jump(to: $0); mode = .chat }
+            case .statistics: StatisticsView()
+            }
         }
-        .alert("New label", isPresented: Binding(get: { labels != nil }, set: { if !$0 { labels = nil } }), presenting: labels) { ref in
-            TextField("Name", text: $typed)
-            Button("Cancel", role: .cancel) {}
-            Button("Add") { mark(ref) { $0.label = typed } }
-        }
+        .fullScreenCover(item: $opened) { MediaViewer(opening: $0, reader: reader) { reader.jump(to: $0); mode = .chat } }
+        .asks($ask, about: reader.record, kept: check)
+        .sensoryFeedback(.success, trigger: engine.marks.marks.bookmarks.count)
         .task { await load() }
-        .task(id: query) { await search() }
-        .onChange(of: engine.marks.marks.bookmarks) { _, _ in findMarks() }
+        .task(id: query) { await look() }
+        .task(id: reader.landed) {
+            guard reader.landed != nil else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled { reader.settle() }
+        }
+        .onChange(of: engine.marks.marks) { _, marks in reader.take(marks) }
     }
 
-    @ViewBuilder private func content(_ proxy: ScrollViewProxy) -> some View {
-        if let record {
-            SearchFields(query: $query, prompt: "Search this chat")
-            if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            if !query.isEmpty { found(record) } else {
-                if !engine.marks.marks.bookmarks.isEmpty {
-                    ChoiceRow(title: "Show", values: [(Show.all, "Every message"), (.bookmarks, "Bookmarks")] + engine.marks.marks.labels.map { (.label($0), $0) }, value: $show)
+    // MARK: The chat
+
+    private var chat: some View {
+        ReaderTable(reader: reader, count: reader.count + 1, goal: reader.goal, version: reader.version) { index in
+            if index == reader.count { end } else {
+                ReaderRow(reader: reader, index: index, open: { up = .details(index) }, openFile: { opened = .init(id: $0.id) }) { row in
+                    MessageActions(engine: engine, row: row, details: { up = .details(index) }, ask: { ask = $0 }, kept: check)
                 }
-                if show == .all { messages(record, proxy) } else { bookmarks(record) }
             }
-        } else if let failure {
+        }
+        .ignoresSafeArea(.container, edges: reader.find == nil ? .bottom : [])
+    }
+
+    /// Under the last message, once, how to do more with one.
+    private var end: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let scheduled = reader.record?.scheduled.count, scheduled > 0 {
+                Note("\(scheduled.formatted()) scheduled \(scheduled == 1 ? "message" : "messages") not sent yet \(scheduled == 1 ? "is" : "are") kept with this chat, and not shown here.")
+            }
+            Note("Tap a message for its exact time and who sent it. Hold it to copy, bookmark, label or leave it out of files.")
+        }
+        .frame(maxWidth: 640, alignment: .leading)
+        .padding(.horizontal, 18).padding(.top, 24)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The day that is in sight, which opens the calendar, and the search.
+    private var top: some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
+        return VStack(spacing: 0) {
+            layout {
+                if mode == .chat {
+                    Button { up = .calendar } label: {
+                        Text(reader.dayInSight?.start.formatted(date: .abbreviated, time: .omitted) ?? "Pick a day").underline(color: Theme.dim)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Go to a day")
+                    .accessibilityValue(reader.dayInSight?.start.formatted(date: .complete, time: .omitted) ?? "")
+                    .accessibilityIdentifier("reader-day")
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
+                    Button { mode = .search } label: { FootnoteLabel(text: "Search this chat") }
+                        .keyboardShortcut("f")
+                        .accessibilityIdentifier("reader-search")
+                } else {
+                    Button { mode = .chat } label: { FootnoteLabel(text: "Back to the chat") }.accessibilityIdentifier("reader-back")
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(PressStyle())
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 18)
+            if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 18).padding(.bottom, 10) }
+            Seam()
+        }
+    }
+
+    private var places: some View {
+        Menu("Go to") {
+            Button("First message") { go(to: 0) }
+            Button("Last message") { go(to: reader.count - 1) }
+            Button("A day") { up = .calendar }
+            Section {
+                if !reader.marked.isEmpty {
+                    if let next = reader.bookmark(after: nil) { Button("Next bookmark") { go(to: next) } }
+                    if let last = reader.bookmark(before: nil) { Button("Bookmark before this") { go(to: last) } }
+                }
+                Button("Bookmarks") { mode = .bookmarks }
+            }
+            Section {
+                Button("Photos and files") { up = .gallery }
+                Button("Statistics") { up = .statistics }
+            }
+        }
+        .accessibilityIdentifier("reader-places")
+    }
+
+    private func go(to index: Int) {
+        mode = .chat
+        reader.jump(to: index)
+    }
+
+    private func check(_ isKept: Bool) { said = isKept ? nil : "That could not be kept. Try again with the \(deviceName) unlocked." }
+
+    // MARK: The pages over it
+
+    private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) { content() }
+                .frame(maxWidth: 600, alignment: .leading)
+                .padding(22)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.ground)
+    }
+
+    @ViewBuilder private var opening: some View {
+        if let failure {
             Text(failure).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         } else {
             ProgressView().tint(Theme.signal).frame(maxWidth: .infinity).accessibilityLabel("Opening the chat")
         }
     }
 
-    // MARK: Messages
-
-    @ViewBuilder private func messages(_ record: ExportRecord, _ proxy: ScrollViewProxy) -> some View {
-        if record.messages.count > Self.part {
-            HStack {
-                QuietButton(title: "Oldest") { go(to: 0) }
-                QuietButton(title: "Newest") { go(to: record.messages.count - 1) }
-            }
-        }
-        if range.lowerBound > 0 {
-            QuietButton(title: "Earlier messages") {
-                let top = range.lowerBound
-                widen(max(0, top - Self.part)..<range.upperBound)
-                goal = top
-            }
-        }
-        let redactions = Shown(engine.marks.marks.redactions)
-        ForEach(range, id: \.self) { index in
-            let message = record.messages[index]
-            VStack(alignment: .leading, spacing: 14) {
-                if index == range.lowerBound || !Calendar.current.isDate(Date(timeIntervalSince1970: record.messages[index - 1].time), inSameDayAs: Date(timeIntervalSince1970: message.time)) {
-                    SmallLabel(text: Date(timeIntervalSince1970: message.time).formatted(date: .complete, time: .omitted)).accessibilityAddTraits(.isHeader).padding(.top, 8)
+    @ViewBuilder private var bookmarks: some View {
+        let labels = engine.marks.marks.labels
+        let list = reader.marked.filter { if case .label(let label) = show { $0.bookmark.label == label } else { true } }
+        Text(list.count == 1 ? "1 bookmark" : "\(list.count.formatted()) bookmarks").pageHeading()
+        if !labels.isEmpty { ChoiceRow(title: "Show", values: [(Show.all, "Every bookmark")] + labels.map { (.label($0), $0) }, value: $show) }
+        if list.isEmpty { Note("Hold a message and choose Bookmark or Label, and it is listed here. Your files stay as they are.") }
+        ForEach(list) { item in
+            if let row = reader.row(item.index) {
+                VStack(spacing: 0) {
+                    HitRow(message: row.message, side: row.side, mark: [item.bookmark.label, item.bookmark.note].filter { !$0.isEmpty }.joined(separator: ": ").nonEmpty) { go(to: item.index) }
+                    Seam()
                 }
-                row(record, index, message, redactions)
             }
-            .id(index)
-        }
-        if range.upperBound < record.messages.count {
-            QuietButton(title: "Later messages") { widen(range.lowerBound..<min(record.messages.count, range.upperBound + Self.part)) }
-        }
-        if !record.scheduled.isEmpty { Note("\(record.scheduled.count.formatted()) scheduled \(record.scheduled.count == 1 ? "message" : "messages") not sent yet \(record.scheduled.count == 1 ? "is" : "are") kept with this chat, and not shown here.") }
-    }
-
-    private func row(_ record: ExportRecord, _ index: Int, _ message: ExportedMessage, _ redactions: Shown) -> some View {
-        let isMine = record.side(of: message) == .me, ref = refs[index], files = record.attachments[index] ?? []
-        let bookmark = ref.flatMap { ref in engine.marks.marks.bookmarks.first { $0.message == ref } }
-        let isGone = ref.map { redactions.messages.contains($0) } ?? false, struck = isGone ? [] : redactions.ranges(in: message.text, ref)
-        return VStack(alignment: isMine ? .trailing : .leading, spacing: 6) {
-            Text("\(isMine ? "You" : engine.ownName(of: record.side(of: message)) ?? (message.label.isEmpty || message.label == Sides.noSender ? "Unknown" : message.label)), \(Date(timeIntervalSince1970: message.time).formatted(date: .omitted, time: .shortened))")
-                .font(.caption).foregroundStyle(Theme.soft)
-            ForEach(files, id: \.id) { file in
-                Button { preview = file.url } label: { FilePicture(file: file) }.buttonStyle(PressStyle())
-                    .accessibilityLabel("Open \(file.name ?? file.file)")
-                if redactions.files.contains(file.id) { SmallLabel(text: "Left out of files", color: .orange) }
-            }
-            let text = message.text.replacingOccurrences(of: "\u{FFFC}", with: "")
-            if !text.isEmpty || files.isEmpty {
-                Text(text.isEmpty ? AttributedString("Photo or file, not saved here") : Self.drawn(message.text, struck, all: isGone))
-                    .font(.body).textSelection(.enabled)
-                    .padding(12)
-                    .background(isMine ? Theme.signal.opacity(0.12) : Color.white.opacity(0.06))
-            }
-            if isGone || !struck.isEmpty { SmallLabel(text: isGone ? "Left out of files" : "Partly left out of files", color: .orange) }
-            if let bookmark {
-                SmallLabel(text: bookmark.label.isEmpty ? "Bookmarked" : bookmark.label, color: Theme.signal)
-                if !bookmark.note.isEmpty { Text(bookmark.note).font(.footnote).foregroundStyle(Theme.ink) }
-            }
-            if let ref { Menu { actions(ref, message, files, bookmark, isGone) } label: { FootnoteLabel(text: "Bookmark, copy or leave out") }.font(.caption).foregroundStyle(Theme.soft) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("message")
-    }
-
-    /// What files leave out is still read here, with a line through it.
-    private static func drawn(_ text: String, _ struck: [Range<String.Index>], all: Bool) -> AttributedString {
-        var line = AttributedString(), at = text.startIndex
-        func add(_ range: Range<String.Index>, _ isStruck: Bool) {
-            var piece = AttributedString(text[range].replacingOccurrences(of: "\u{FFFC}", with: ""))
-            if isStruck { (piece.strikethroughStyle, piece.foregroundColor) = (.single, .orange) }
-            line += piece
-        }
-        if all { add(text.startIndex..<text.endIndex, true); return line }
-        for range in struck where range.lowerBound >= at {
-            add(at..<range.lowerBound, false)
-            add(range, true)
-            at = range.upperBound
-        }
-        add(at..<text.endIndex, false)
-        return line
-    }
-
-    @ViewBuilder private func actions(_ ref: Marks.Message, _ message: ExportedMessage, _ files: [SavedAttachment], _ bookmark: Marks.Bookmark?, _ isGone: Bool) -> some View {
-        if bookmark == nil { Button("Bookmark") { check(engine.bookmark(ref)) } } else { Button("Take the bookmark off") { check(engine.removeBookmark(ref)) } }
-        Menu("Label") {
-            ForEach(engine.marks.marks.labels, id: \.self) { label in Button(label) { mark(ref) { $0.label = label } } }
-            if bookmark?.label.isEmpty == false { Button("No label") { mark(ref) { $0.label = "" } } }
-            Button("New label") { (typed, labels) = ("", ref) }
-        }
-        Button("Note") { (typed, noted) = (bookmark?.note ?? "", ref) }
-        if !message.text.isEmpty { Button("Copy") { Clipboard.copy(message.text) } }
-        if isGone {
-            Button("Put the message back in files") {
-                if let found = engine.marks.marks.redactions.first(where: { $0.what == .message(ref) }) { check(engine.unredact(found.id)) }
-            }
-        } else {
-            Button("Leave this message out of files") { redacts = .init(what: .message(ref), text: message.text) }
-            Button("Leave out some words") { redacts = .init(what: .words(ref), text: message.text) }
-        }
-        ForEach(files, id: \.id) { file in
-            if let found = engine.marks.marks.redactions.first(where: { $0.what == .file(file.id) }) { Button("Put \(file.name ?? file.file) back in files") { check(engine.unredact(found.id)) } }
-            else { Button("Leave out \(file.name ?? file.file)") { redacts = .init(what: .file(file.id), text: file.name ?? file.file) } }
-        }
-    }
-
-    private func mark(_ ref: Marks.Message, _ change: (inout Marks.Bookmark) -> Void) {
-        var bookmark = engine.marks.marks.bookmarks.first { $0.message == ref } ?? .init(message: ref, at: 0)
-        change(&bookmark)
-        check(engine.bookmark(ref, label: bookmark.label, note: bookmark.note))
-    }
-
-    private func check(_ isKept: Bool) { said = isKept ? nil : "That could not be kept. Try again with the \(deviceName) unlocked." }
-
-    // MARK: Bookmarks and results
-
-    @ViewBuilder private func bookmarks(_ record: ExportRecord) -> some View {
-        let list = marked.filter { if case .label(let label) = show { $0.bookmark.label == label } else { true } }
-        if list.isEmpty { Note("Nothing here.") }
-        ForEach(list, id: \.bookmark.id) { item in
-            HitRow(message: record.messages[item.index], side: record.side(of: record.messages[item.index]), mark: [item.bookmark.label, item.bookmark.note].filter { !$0.isEmpty }.joined(separator: ": ")) {
-                show = .all
-                go(to: item.index)
-            }
-            Seam()
         }
         if case .label(let label) = show {
-            Button { engine.removeLabel(label); show = .bookmarks } label: { FootnoteLabel(text: "Remove this label") }.font(.footnote).foregroundStyle(Theme.dim)
+            Button { engine.removeLabel(label); show = .all } label: { FootnoteLabel(text: "Remove this label") }.font(.footnote).foregroundStyle(Theme.dim)
                 .accessibilityHint("The messages stay bookmarked.")
         }
     }
 
-    @ViewBuilder private func found(_ record: ExportRecord) -> some View {
-        if let results {
+    @ViewBuilder private var search: some View {
+        SearchFields(query: $query, prompt: "Search this chat", startsTyping: query.isEmpty)
+        if query.isEmpty { Note("Every message in this chat is searched, on this \(deviceName).") }
+        else if let results {
             Text(results.total == 0 ? "No messages found" : results.total == 1 ? "1 message" : "\(results.total.formatted()) messages")
                 .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("search-count")
-            ForEach(results.hits) { hit in
-                HitRow(message: hit.message, side: hit.side, looked: query.text) {
-                    guard let index = place(of: Marks.key(hit.message), hit.message.time, in: record) else { return said = "That one was scheduled and not sent, so it isn't in the chat." }
-                    query = .init()
-                    go(to: index)
+            ForEach(Array(results.hits.enumerated()), id: \.element.id) { place, hit in
+                VStack(spacing: 0) {
+                    HitRow(message: hit.message, side: hit.side, looked: query.text) {
+                        guard reader.begin(query, results, at: place) else { return said = "That one was scheduled and not sent, so it isn't in the chat." }
+                        (said, mode) = (nil, .chat)
+                    }
+                    Seam()
                 }
-                Seam()
             }
             if let next = results.next {
                 QuietButton(title: "Show more") {
                     Task {
-                        var asked = query
-                        asked.chats = [engine.id]
-                        let more = await engine.library.search(asked, after: next)
-                        if self.results?.next == next { self.results?.hits += more.hits; self.results?.next = more.next }
+                        let found = await more(query, next)
+                        if self.results?.next == next { self.results?.hits += found.hits; self.results?.next = found.next }
                     }
                 }
             }
         } else { ProgressView().tint(Theme.signal).accessibilityLabel("Searching") }
     }
 
-    private func search() async {
+    // MARK: Finding
+
+    private func look() async {
         guard !query.isEmpty else { return results = nil }
         try? await Task.sleep(for: .milliseconds(200))
         guard !Task.isCancelled else { return }
         await engine.library.refreshIndex()
-        var asked = query
-        asked.chats = [engine.id]
-        let found = await engine.library.search(asked)
+        let found = await engine.library.search(here(query))
         if !Task.isCancelled { results = found }
     }
 
-    // MARK: Places
+    private func here(_ query: SearchIndex.Query) -> SearchIndex.Query {
+        var query = query
+        query.chats = [engine.id]
+        return query
+    }
+
+    private func more(_ query: SearchIndex.Query, _ place: SearchIndex.Place) async -> SearchIndex.Results { await engine.library.search(here(query), after: place) }
+
+    /// One result on, or back.
+    private func step(earlier: Bool) {
+        guard !isStepping else { return }
+        isStepping = true
+        Task {
+            await reader.go(earlier: earlier, more: more)
+            // The list has what was fetched on the way.
+            if let find = reader.find, find.query == query { results = find.results }
+            isStepping = false
+            if let find = reader.find { AccessibilityNotification.Announcement("\(find.number.formatted()) of \(find.results.total.formatted())").post() }
+        }
+    }
 
     private func load() async {
-        guard record == nil else { return }
+        guard reader.record == nil else { return }
         do {
-            let found = try await engine.whole()
-            record = found
-            findMarks()
-            go(to: opensAt.flatMap { place(of: $0.id, $0.time, in: found) } ?? found.messages.count - 1)
+            await reader.open(try await engine.whole(), marks: engine.marks.marks, at: opensAt)
         } catch is CancellationError {
         } catch { failure = "This chat can't be opened just now: \(error.localizedDescription)" }
     }
-
-    private func go(to index: Int) {
-        guard let count = record?.messages.count, count > 0 else { return }
-        let from = max(0, min(index - Self.part / 2, count - Self.part))
-        widen(from..<min(count, from + Self.part))
-        goal = min(max(0, index), count - 1)
-    }
-
-    private func widen(_ range: Range<Int>) {
-        guard let record else { return }
-        refs = Marks.refs(record.messages, at: Set(record.messages[range].map(\.time)))
-        self.range = range
-    }
-
-    /// The first message with this key, `id` being the key of a mark or of a result.
-    private func place(of id: String, _ time: TimeInterval, in record: ExportRecord) -> Int? {
-        Marks.refs(record.messages, at: [time]).first { $0.value.id == id }?.key
-    }
-
-    private func findMarks() {
-        guard let record else { return }
-        let bookmarks = Dictionary(engine.marks.marks.bookmarks.map { ($0.message, $0) }, uniquingKeysWith: { a, _ in a })
-        marked = Marks.refs(record.messages, at: Set(bookmarks.keys.map(\.time))).compactMap { index, ref in bookmarks[ref].map { (index, $0) } }.sorted { $0.index < $1.index }
-    }
 }
 
-/// The redactions, sorted by what a row has to know.
-struct Shown {
-    private(set) var messages: Set<Marks.Message> = []
-    private(set) var files: Set<String> = []
-    private var everywhere: [TextFold.Phrase] = []
-    private var within: [Marks.Message: [TextFold.Phrase]] = [:]
-
-    init(_ redactions: [Marks.Redaction]) {
-        for redaction in redactions {
-            switch redaction.what {
-            case .message(let message): messages.insert(message)
-            case .file(let id): files.insert(id)
-            case .phrase(let words, in: nil): everywhere.append(.init(words))
-            case .phrase(let words, in: let message?): within[message, default: []].append(.init(words))
-            }
-        }
-    }
-
-    func ranges(in text: String, _ ref: Marks.Message?) -> [Range<String.Index>] {
-        let phrases = everywhere + (ref.flatMap { within[$0] } ?? [])
-        guard !phrases.isEmpty, !text.isEmpty else { return [] }
-        let mapped = TextFold.Mapped(text)
-        return TextFold.merged(phrases.flatMap { TextFold.ranges(of: $0, in: mapped) })
-    }
+extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-/// A saved photo small, or the name of any other file.
-private struct FilePicture: View {
-    let file: SavedAttachment
-    @State private var picture: CGImage?
+/// One row of the table. It looks at the reader itself, so a bookmark or a redaction draws
+/// again only what is on the screen.
+private struct ReaderRow<Actions: View>: View {
+    let reader: ChatReader
+    let index: Int
+    let open: () -> Void
+    let openFile: (SavedAttachment) -> Void
+    @ViewBuilder let actions: (ChatReader.Row) -> Actions
 
     var body: some View {
-        Group {
-            if let picture {
-                Image(decorative: picture, scale: 1).resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 260)
-            } else {
-                HStack(spacing: 10) {
-                    PixelGlyph(shape: .photo, color: Theme.soft).frame(width: 18)
-                    Text(file.name ?? file.file).font(.footnote).multilineTextAlignment(.leading)
-                }
-                .padding(12).frame(minHeight: 48).overlay(Rectangle().strokeBorder(Theme.line)).contentShape(Rectangle())
-            }
-        }
-        .task {
-            let url = file.url
-            picture = await Task.detached(priority: .utility) {
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                       kCGImageSourceThumbnailMaxPixelSize: 660] as CFDictionary)
-            }.value
+        if let row = reader.row(index) {
+            MessageBubble(row: row, isLanded: reader.landed == index, looked: reader.find?.query.text ?? "", open: open, openFile: openFile) { actions(row) }
         }
     }
 }
 
-/// One thing to leave out of files: what exactly, everywhere or here, and why.
-struct RedactView: View {
-    struct Target: Identifiable {
-        enum What { case message(Marks.Message), words(Marks.Message?), file(String) }
-        let id = UUID()
-        let what: What
-        let text: String
-    }
-
-    @Environment(ExportEngine.self) private var engine
-    @Environment(\.dismiss) private var dismiss
-    let target: Target
-    let record: ExportRecord?
-    @State private var words = ""
-    @State private var reason = ""
-    @State private var isEverywhere = true
-    @State private var hits: (messages: Int, places: Int)?
-    @State private var said: String?
+/// At the foot of the chat while a search is gone through.
+private struct FindBar: View {
+    let find: ChatReader.Find
+    let isBusy: Bool
+    let step: (_ earlier: Bool) -> Void
+    let list: () -> Void
+    let end: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        SheetPage(title: "Leave out of files") {
-            switch target.what {
-            case .message:
-                Text("Leave out this message").pageHeading()
-                quote
-                Note("Its words, and every photo and file sent in the same second, are taken out of every file made from here on. Reactions that quote it lose the quote. The date and sender stay, with a mark that says something was redacted.")
-            case .file:
-                Text("Leave out this photo or file").pageHeading()
-                quote
-                Note("The file, its name and its size are taken out of every file made from here on. A mark stays in its place.")
-            case .words(let message):
-                Text("Leave out some words").pageHeading()
-                if message != nil { quote }
-                TextField("A name, number or address", text: $words, axis: .vertical).autocorrectionDisabled().fieldBox().accessibilityIdentifier("redact-words")
-                if message != nil { SwitchRow(title: "Everywhere in this chat", detail: "Off: only in this message.", isOn: $isEverywhere) }
-                if let hits { Note(hits.places == 0 ? "These words are not in \(isEverywhere ? "the messages" : "this message")." : "Found \(hits.places == 1 ? "once" : "\(hits.places.formatted()) times") in \(hits.messages == 1 ? "1 message" : "\(hits.messages.formatted()) messages").").accessibilityIdentifier("redact-hits") }
-                Note("Capitals and accents make no difference. Names of people and files are covered too. Words inside a photo or a file are not looked at: leave out the photo or file itself.")
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 14))
+        Foot {
+            layout {
+                Text("\(find.number.formatted()) of \(find.results.total.formatted())").monospacedDigit().accessibilityIdentifier("find-place")
+                if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                Button { step(true) } label: { FootnoteLabel(text: "Previous") }.disabled(!find.hasEarlier || isBusy).keyboardShortcut("g", modifiers: [.command, .shift])
+                    .accessibilityLabel("Previous result").accessibilityHint("The one before in the chat")
+                Button { step(false) } label: { FootnoteLabel(text: "Next") }.disabled(!find.hasLater || isBusy).keyboardShortcut("g")
+                    .accessibilityLabel("Next result").accessibilityHint("The one after in the chat")
+                Button(action: list) { FootnoteLabel(text: "All") }.accessibilityLabel("All results")
+                Button(action: end) { FootnoteLabel(text: "End") }.accessibilityLabel("End the search")
             }
-            VStack(alignment: .leading, spacing: 8) {
-                SmallLabel(text: "Reason, if you want one printed").accessibilityAddTraits(.isHeader)
-                TextField("Such as: child's name", text: $reason).fieldBox().accessibilityIdentifier("redact-reason")
-                Note("It stands in the mark, like this: \(Redactor.mark(ChatLibrary.tidy(reason)))")
-            }
-            if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            PrimaryButton(title: "Leave it out") { keep() }.accessibilityIdentifier("redact")
-            Note("The messages in Unbubble stay whole, and you can put it back at any time. Files you made before still hold it. Look through a new file yourself before you share it.")
-        }
-        .task(id: "\(words) \(isEverywhere)") { await count() }
-    }
-
-    private var quote: some View { Text(target.text.replacingOccurrences(of: "\u{FFFC}", with: "").clipped(to: 400)).font(.subheadline).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
-
-    private var scope: Marks.Message? { if case .words(let message) = target.what, !isEverywhere { message } else { nil } }
-
-    private func keep() {
-        let what: Marks.Redaction.What = switch target.what {
-        case .message(let message): .message(message)
-        case .file(let id): .file(id)
-        case .words: .phrase(words.trimmingCharacters(in: .whitespacesAndNewlines), in: scope)
-        }
-        if case .phrase(let words, _) = what, TextFold.Phrase(words).units.isEmpty { return said = "Type the words to leave out." }
-        guard engine.redact(what, reason: reason) else { return said = "That could not be kept. Try again with the \(deviceName) unlocked." }
-        AccessibilityNotification.Announcement("Left out of every file from here on.").post()
-        dismiss()
-    }
-
-    private func count() async {
-        guard case .words = target.what else { return }
-        let phrase = TextFold.Phrase(words.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !phrase.units.isEmpty else { return hits = nil }
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
-        let texts = isEverywhere ? record?.messages.map(\.text) ?? [] : [target.text]
-        let work = Task.detached(priority: .userInitiated) { () -> (messages: Int, places: Int) in
-            var messages = 0, places = 0
-            for text in texts where !text.isEmpty {
-                if Task.isCancelled { break }
-                let found = TextFold.ranges(of: phrase, in: TextFold.Mapped(text)).count
-                if found > 0 { (messages, places) = (messages + 1, places + found) }
-            }
-            return (messages, places)
-        }
-        let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-        if !Task.isCancelled { hits = found }
-    }
-}
-
-/// Everything that is left out, to look over and put back.
-struct RedactionsView: View {
-    @Environment(ExportEngine.self) private var engine
-    @State private var record: ExportRecord?
-    @State private var texts: [Marks.Message: String] = [:]
-    @State private var adds: RedactView.Target?
-
-    var body: some View {
-        let redactions = engine.marks.marks.redactions
-        SheetPage(title: "Redactions") {
-            Text(redactions.isEmpty ? "Nothing is left out" : redactions.count == 1 ? "1 redaction" : "\(redactions.count.formatted()) redactions").pageHeading()
-            Note("Every file you make from here on is made without these, and says how much was left out. They are not hidden under a black box: they are not in the file. The messages here stay whole.")
-            VStack(alignment: .leading, spacing: 0) {
-                Seam()
-                ForEach(redactions) { redaction in
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            SmallLabel(text: kind(redaction), color: .orange)
-                            Text(words(redaction)).font(.subheadline.weight(.semibold))
-                            Text((redaction.reason.isEmpty ? "" : "Reason: \(redaction.reason). ") + Date(timeIntervalSince1970: redaction.at).formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(Theme.soft)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityElement(children: .combine)
-                        Spacer(minLength: 8)
-                        Button { engine.unredact(redaction.id) } label: { FootnoteLabel(text: "Put back") }.font(.footnote.weight(.semibold))
-                            .accessibilityLabel("Put back \(words(redaction))")
-                    }
-                    .padding(.vertical, 12)
-                    Seam()
-                }
-            }
-            SecondaryButton(title: "Leave out more words") { adds = .init(what: .words(nil), text: "") }
-        }
-        .sheet(item: $adds) { RedactView(target: $0, record: record) }
-        .task {
-            guard let found = try? await engine.whole() else { return }
-            record = found
-            let wanted: [Marks.Message] = engine.marks.marks.redactions.compactMap {
-                switch $0.what { case .message(let message), .phrase(_, in: let message?): message; default: nil }
-            }
-            texts = Dictionary(Marks.refs(found.messages, at: Set(wanted.map(\.time))).map { ($0.value, found.messages[$0.key].text) }, uniquingKeysWith: { a, _ in a })
-        }
-    }
-
-    private func kind(_ redaction: Marks.Redaction) -> String {
-        switch redaction.what {
-        case .message: "Message"
-        case .file: "Photo or file"
-        case .phrase(_, in: nil): "Words, everywhere"
-        case .phrase: "Words, in one message"
-        }
-    }
-
-    private func words(_ redaction: Marks.Redaction) -> String {
-        switch redaction.what {
-        case .message(let message):
-            let text = (texts[message] ?? "").replacingOccurrences(of: "\u{FFFC}", with: "").clipped(to: 120)
-            return text.isEmpty ? "From \(Date(timeIntervalSince1970: message.time).formatted(date: .abbreviated, time: .shortened))" : text
-        case .file(let name): return name
-        case .phrase(let words, _): return words
+            .font(.subheadline.weight(.semibold))
+            .tint(Theme.signal)
         }
     }
 }

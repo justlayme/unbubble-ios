@@ -4,9 +4,16 @@ import SwiftUI
 /// their numbers and emails. The reader can add some, and each says where it came from.
 struct PeopleView: View {
     @Environment(ExportEngine.self) private var engine
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var maker = FileMaker(name: "people")
+    /// The files are of the people in every saved chat, not of this one alone.
+    @State private var ofAll = false
+
+    private var hasBar: Bool { maker.isBusy || maker.failure != nil || maker.ready != nil }
 
     var body: some View {
-        SheetPage(title: "People") {
+        SheetPage(title: "People", topped: hasBar && !FileBar.isPinned(textSize)) {
+            if hasBar, !FileBar.isPinned(textSize) { FileBar(maker: maker) }
             Text("Who is who").pageHeading()
             Note("\(deviceName) does not say which messages are its owner's. Unbubble works it out from the names, or you say so, and a record can print which it was.")
             if engine.readerChoices.count > 1 || engine.pickedName != nil { readerChoice }
@@ -25,7 +32,30 @@ struct PeopleView: View {
                 SwitchRow(title: "Use your own names in files", detail: "Files with a first page say what Messages calls them. A spreadsheet keeps to the names from Messages.", isOn: $engine.options.usesOwnNames)
             }
             Note("Numbers and emails are printed when a file is set to show them: every file made for court does. They change no message, and stay on this \(deviceName) with this export.")
+            files
+        } foot: {
+            if hasBar, FileBar.isPinned(textSize) { Foot { FileBar(maker: maker) } }
         }
+        .shares(maker)
+        .onDisappear { maker.cancel() }
+    }
+
+    /// The people as files other apps can read: only what is on this page, and nothing from Contacts.
+    private var files: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SmallLabel(text: "Take these people with you").accessibilityAddTraits(.isHeader)
+            if engine.library.entries.count > 1 {
+                ChoiceRow(title: "From", values: [(false, "This chat"), (true, "All \(engine.library.entries.count.formatted()) saved chats")], value: $ofAll)
+            }
+            QuietButton(title: "Contact cards") { make("contact cards", .cards) }.disabled(maker.isBusy).accessibilityIdentifier("people-cards")
+            QuietButton(title: "Spreadsheet") { make("spreadsheet", .spreadsheet) }.disabled(maker.isBusy).accessibilityIdentifier("people-spreadsheet")
+            Note("The names, numbers and emails shown here, and those you added. A file of contact cards opens in Contacts and most address books.")
+        }
+    }
+
+    private func make(_ title: String, _ kind: PeopleFiles.Kind) {
+        let engine = engine, ofAll = ofAll
+        maker.make(title) { _ in try await engine.peopleFile(kind, ofAll: ofAll) }
     }
 
     private var readerChoice: some View {

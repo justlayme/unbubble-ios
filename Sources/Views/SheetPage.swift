@@ -6,13 +6,15 @@ import SwiftUI
 @MainActor
 final class Pages {
     enum Page: Identifiable {
-        case library, reader(Marks.Message?), redactions, about(String)
+        case library, reader(Marks.Message?), gallery, statistics, redactions, about(String)
         case export, people, exhibits, storage, package(ExportFile), check(UUID, URL?)
 
         var id: String {
             switch self {
             case .library: "library"
             case .reader: "reader"
+            case .gallery: "gallery"
+            case .statistics: "statistics"
             case .redactions: "redactions"
             case .about(let chat): "about \(chat)"
             case .export: "export"
@@ -50,6 +52,8 @@ struct PageView: View {
         switch page {
         case .library: LibraryView()
         case .reader(let message): ReaderView(opensAt: message)
+        case .gallery: GalleryView()
+        case .statistics: StatisticsView()
         case .redactions: RedactionsView()
         case .about(let chat): AboutChatView(chat: chat)
         case .export: ExportView()

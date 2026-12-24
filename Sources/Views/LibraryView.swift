@@ -335,12 +335,17 @@ struct MenuLabel: View {
 struct SearchFields: View {
     @Binding var query: SearchIndex.Query
     let prompt: String
+    /// Opened to be typed in at once.
+    var startsTyping = false
     @State private var isOpen = false
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 TextField(prompt, text: $query.text).autocorrectionDisabled().submitLabel(.search)
+                    .focused($isTyping)
+                    .onAppear { if startsTyping { isTyping = true } }
                     .accessibilityIdentifier("search-field")
                 if !query.text.isEmpty {
                     Button { query.text = "" } label: { FootnoteLabel(text: "Clear") }.font(.footnote.weight(.semibold)).foregroundStyle(Theme.soft)
