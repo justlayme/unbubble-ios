@@ -175,7 +175,7 @@ struct FileBar: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Making your \(maker.title)").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 8)
-                    // Only a PDF says how far it has got.
+                    // Nothing is said until something is known.
                     if progress > 0 { Text(progress.formatted(.percent.precision(.fractionLength(0)))).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.soft) }
                 }
                 .accessibilityHidden(true)

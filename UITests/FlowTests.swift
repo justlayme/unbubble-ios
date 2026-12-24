@@ -154,6 +154,75 @@ final class FlowTests: ScreenTests {
         XCTAssertFalse(app.buttons["Get the rest of the files"].exists)
     }
 
+    /// The bar for a finished file too big for most mail, with every button it has, on the smallest
+    /// phone as well: at the largest text it was taller than the screen it was pinned to.
+    func testABigFileIsReadyAtEveryTextSize() throws {
+        for textSize in [nil, "UICTContentSizeCategoryXXXL", largest] {
+            let app = launch(["-ub-clear", "-ub-added", "-ub-token", token], textSize: textSize), tag = textSize ?? "usual text"
+            _ = try begin()
+            _ = try batch(talk(60))
+            try post("finalize", [:])
+            // Asked for before its photos are here: the package asks about them, as the PDF does.
+            let package = app.buttons["Evidence package"].firstMatch
+            XCTAssertTrue(package.waitForExistence(timeout: 10))
+            bring(package, into: app)
+            package.tap()
+            let first = app.buttons["Add photos and files first"]
+            XCTAssertTrue(first.waitForExistence(timeout: 5))
+            first.tap()
+            XCTAssertTrue(app.staticTexts["Opening Shortcuts"].waitForExistence(timeout: 5))
+            var reply = try begin(), isBig = true
+            while reply["next"] as? String == "files" {
+                try file(at: try XCTUnwrap(middle(reply)), bytes: isBig ? 24_000_000 : 2_000)
+                isBig = false
+                reply = try post("files", ["n": "1"])
+            }
+            try post("finalize", [:])
+            let zip = app.buttons["CSV with attachments"].firstMatch
+            XCTAssertTrue(zip.waitForExistence(timeout: 10))
+            bring(zip, into: app)
+            zip.tap()
+            XCTAssertTrue(app.otherElements["ActivityListView"].firstMatch.waitForExistence(timeout: 60) || app.navigationBars.firstMatch.waitForExistence(timeout: 5))
+            let close = app.buttons["Close"].firstMatch
+            if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+            let save = app.buttons["save-to-files"].firstMatch
+            XCTAssertTrue(save.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'too big for many mail services'")).firstMatch.exists)
+            fits(app, "a big file ready, \(tag)")
+            audit(app, "a big file ready, \(tag)")
+            attach(app, "a big file ready, \(tag)")
+            for button in [save, app.buttons["share-again"].firstMatch, app.buttons["Done"].firstMatch] {
+                bring(button, into: app)
+                XCTAssertTrue(button.isHittable, "\(button.label) can be reached, \(tag)")
+            }
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertFalse(save.waitForExistence(timeout: 2))
+        }
+    }
+
+    /// A page that is open when a package is finished stays open, and the result follows it.
+    func testAFinishedPackageWaitsForTheOpenPage() throws {
+        let app = launch(["-ub-clear", "-ub-added", "-ub-token", token])
+        _ = try begin()
+        for part in 0..<72 { _ = try batch(talk(400, from: 3_000 + Double(part) * 400 * 60, every: 60)) }
+        try post("finalize", [:])
+        let package = app.buttons["Evidence package"].firstMatch
+        XCTAssertTrue(package.waitForExistence(timeout: 10))
+        bring(package, into: app)
+        package.tap()
+        app.buttons["Make the evidence package without them"].tap()
+        let storage = app.buttons["Storage"].firstMatch
+        bring(storage, into: app)
+        storage.tap()
+        XCTAssertTrue(app.navigationBars["Storage"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["package-ready"].waitForExistence(timeout: 45))
+        XCTAssertTrue(app.navigationBars["Storage"].exists, "still the page that was open")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["package-ready"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["package-photos"].firstMatch.exists, "and it says what is not in it")
+        attach(app, "package without its photos")
+    }
+
     private func middle(_ reply: [String: Any]) -> Date? {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
@@ -162,12 +231,12 @@ final class FlowTests: ScreenTests {
         return Date(timeIntervalSince1970: (from.timeIntervalSince1970 + to.timeIntervalSince1970) / 2)
     }
 
-    private func file(at date: Date) throws {
+    private func file(at date: Date, bytes: Int = 2_000) throws {
         var request = URLRequest(url: URL(string: "\(api)/file")!)
         request.httpMethod = "POST"
         for (name, value) in ["X-Unbubble-Token": token, "X-Unbubble-Date": stamp(date), "X-Unbubble-Chat": chat.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!,
                               "X-Unbubble-Name": "IMG_\(Int(date.timeIntervalSince1970)).HEIC"] { request.setValue(value, forHTTPHeaderField: name) }
-        request.httpBody = Data(repeating: 7, count: 2_000)
+        request.httpBody = Data(repeating: 7, count: bytes)
         let done = expectation(description: "file")
         var status = 0
         URLSession.shared.dataTask(with: request) { _, response, _ in

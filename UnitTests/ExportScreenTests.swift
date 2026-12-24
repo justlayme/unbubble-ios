@@ -111,7 +111,7 @@ final class ExportScreenTests: XCTestCase {
             XCTAssertEqual(kept.breaks, fresh.breaks)
             XCTAssertEqual(kept.sheets, fresh.sheets)
             XCTAssertEqual(kept.fingerprint, fresh.fingerprint)
-            _ = try memory.rows(for: document) { measured += 1; return kept.measured }
+            _ = memory.rows(for: document) { measured += 1; return kept.measured }
             _ = memory.sum(of: document) { summed += 1; return "" }
             XCTAssertEqual([measured, summed], [0, 0], "both are known by now")
         }
