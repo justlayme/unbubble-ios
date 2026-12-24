@@ -28,6 +28,7 @@ struct RootView: View {
     /// How far below the safe area the window's own buttons reach, when an iPad shows the app
     /// in a window. Read out here: inside the scroll view the system reports no corner at all.
     @State private var windowButtons: CGFloat = 0
+    @State private var scroll = ScrollPosition(edge: .top)
 
     var body: some View {
         ZStack {
@@ -59,6 +60,7 @@ struct RootView: View {
                 }
                 .modifier(Column(top: max(14, windowButtons)))
             }
+            .scrollPosition($scroll)
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
@@ -67,9 +69,13 @@ struct RootView: View {
         .foregroundStyle(Theme.ink)
         .shares(engine.maker)
         .shares(notes.maker)
-        // VoiceOver: a new screen (home, reading, finished) moves focus to its top,
-        // and a line that appears in orange is read out as it appears.
-        .onChange(of: screen) { _, _ in AccessibilityNotification.ScreenChanged(nil).post() }
+        // A new screen (home, reading, finished) starts at its top, wherever the last one was
+        // scrolled to: deleting an export at the foot of the page left the first screen halfway
+        // down. VoiceOver's focus moves there too, and a line that appears in orange is read out.
+        .onChange(of: screen) { _, _ in
+            scroll.scrollTo(edge: .top)
+            AccessibilityNotification.ScreenChanged(nil).post()
+        }
         .onChange(of: errorLine) { _, line in
             if let line { AccessibilityNotification.Announcement(line).post() }
         }

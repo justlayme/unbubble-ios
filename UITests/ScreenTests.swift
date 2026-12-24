@@ -224,6 +224,29 @@ class ScreenTests: XCTestCase {
         (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    let chat = "Alex Rivera"
+
+    /// The Shortcut's begin and one window of messages across three years.
+    func play(_ app: XCUIApplication, messages: Int, finish: Bool) throws {
+        let now = Date()
+        try post("begin", ["conversationName": chat, "recipients": "", "recipientCount": "0", "shortcutVersion": "4",
+                           "lastActive": stamp(now), "n": "0"])
+        var times: [String] = [], senders: [String] = [], bodies: [String] = [], chats: [String] = []
+        for index in 0..<messages {
+            // Busiest in the most recent months, quieter further back.
+            let days = Double(index * index) / Double(messages * messages) * 1000
+            times.append(stamp(now.addingTimeInterval(-days * 86400 - Double(index) * 60)))
+            senders.append(index % 3 == 0 ? "Jordan Rivera" : chat)
+            bodies.append("message \(index)")
+            chats.append(chat)
+        }
+        let separator = "\u{241E}"
+        try post("batch", ["n": "\(messages)", "t": times.joined(separator: separator), "s": senders.joined(separator: separator),
+                           "b": bodies.joined(separator: separator), "ty": Array(repeating: "Message", count: messages).joined(separator: separator),
+                           "c": chats.joined(separator: separator)])
+        if finish { try post("finalize", [:]) }
+    }
+
     @discardableResult
     func post(_ path: String, _ body: [String: String]) throws -> [String: Any] {
         var request = URLRequest(url: URL(string: "\(api)/\(path)")!)

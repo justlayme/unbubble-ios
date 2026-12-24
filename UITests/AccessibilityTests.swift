@@ -6,7 +6,6 @@ import XCTest
 /// VoiceOver and Voice Control reach them. The Shortcut is played by the test: it posts
 /// to the app's local receiver as Unbubble Export 4 would.
 final class AccessibilityTests: ScreenTests {
-    private let chat = "Alex Rivera"
 
     // MARK: Screens
 
@@ -154,11 +153,14 @@ final class AccessibilityTests: ScreenTests {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         XCUIDevice.shared.orientation = .landscapeLeft
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.launch()
-        let multitasking = settings.staticTexts["Multitasking & Gestures"]
-        for _ in 0..<6 where !multitasking.isHittable { settings.tables.firstMatch.swipeUp() }
-        multitasking.tap()
-        settings.staticTexts["Windowed Apps"].tap()
+        func choose(_ mode: String) {
+            settings.launch()
+            let multitasking = settings.staticTexts["Multitasking & Gestures"]
+            for _ in 0..<6 where !multitasking.isHittable { settings.tables.firstMatch.swipeUp() }
+            multitasking.tap()
+            settings.staticTexts[mode].tap()
+        }
+        choose("Windowed Apps")
         // Closed, not only ended: a window left standing behind the app is audited with it.
         let desk = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let controls = desk.buttons["window-controls:com.apple.Preferences"]
@@ -198,6 +200,7 @@ final class AccessibilityTests: ScreenTests {
         confirm(app, deleting: "Delete this export and start over")
         XCTAssertTrue(app.buttons["Start export"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Start export"].isHittable || textSize != nil, "the way in is in sight")
+        XCTAssertTrue(inReach(app, app.buttons["Messages"]), "the first screen starts at its top" + tag)
         for (name, size) in sizes.dropFirst(2) {
             resize(app, to: size.width, height: size.height)
             let window = app.windows.firstMatch.frame, tab = app.buttons["Messages"].frame
@@ -207,8 +210,7 @@ final class AccessibilityTests: ScreenTests {
             attach(app, "iPad \(name) home" + tag)
         }
         resize(app, to: screen.width, height: screen.height)
-        settings.launch()
-        settings.staticTexts["Full Screen Apps"].tap()
+        choose("Full Screen Apps")
         settings.terminate()
         XCUIDevice.shared.orientation = .portrait
     }
@@ -326,26 +328,5 @@ final class AccessibilityTests: ScreenTests {
             app.buttons["Done"].tap()
             XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 10))
         }
-    }
-
-    /// The Shortcut's begin and one window of messages across three years.
-    private func play(_ app: XCUIApplication, messages: Int, finish: Bool) throws {
-        let now = Date()
-        try post("begin", ["conversationName": chat, "recipients": "", "recipientCount": "0", "shortcutVersion": "4",
-                           "lastActive": stamp(now), "n": "0"])
-        var times: [String] = [], senders: [String] = [], bodies: [String] = [], chats: [String] = []
-        for index in 0..<messages {
-            // Busiest in the most recent months, quieter further back.
-            let days = Double(index * index) / Double(messages * messages) * 1000
-            times.append(stamp(now.addingTimeInterval(-days * 86400 - Double(index) * 60)))
-            senders.append(index % 3 == 0 ? "Jordan Rivera" : chat)
-            bodies.append("message \(index)")
-            chats.append(chat)
-        }
-        let separator = "\u{241E}"
-        try post("batch", ["n": "\(messages)", "t": times.joined(separator: separator), "s": senders.joined(separator: separator),
-                           "b": bodies.joined(separator: separator), "ty": Array(repeating: "Message", count: messages).joined(separator: separator),
-                           "c": chats.joined(separator: separator)])
-        if finish { try post("finalize", [:]) }
     }
 }

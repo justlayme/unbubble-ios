@@ -5,7 +5,6 @@ import XCTest
 /// under the chosen name, a phone whose history stops short, and Shortcuts gone quiet.
 /// The test plays the Shortcut, as in AccessibilityTests.
 final class ChatChecksTests: ScreenTests {
-    private let chat = "Alex Rivera"
     private let number = "+1 (555) 010-3000"
     /// One clock for the whole test: a message read twice keeps its date.
     private let now = Date()

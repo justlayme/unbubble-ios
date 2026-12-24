@@ -4,7 +4,6 @@ import XCTest
 /// off the screen, a file lost by looking at the other tab, one tap that deleted everything,
 /// and photos that began again from the top. The test plays the Shortcut.
 final class FlowTests: ScreenTests {
-    private let chat = "Alex Rivera"
     private let now = Date()
     private let separator = "\u{241E}"
 
@@ -67,6 +66,18 @@ final class FlowTests: ScreenTests {
         XCTAssertTrue(app.buttons["Finish with these 60"].waitForExistence(timeout: 5), "nothing was lost")
         confirm(app, deleting: "Cancel and delete")
         XCTAssertTrue(app.buttons["Start export"].waitForExistence(timeout: 5))
+    }
+
+    /// Deleted from the foot of a long page, an export gives way to the first screen's top.
+    func testTheFirstScreenStartsAtItsTop() throws {
+        let app = launch(["-ub-clear", "-ub-added", "-ub-token", token])
+        XCTAssertTrue(app.staticTexts["Opening Shortcuts"].waitForExistence(timeout: 10))
+        try play(app, messages: 260, finish: true)
+        XCTAssertTrue(app.buttons["CSV"].waitForExistence(timeout: 10))
+        confirm(app, deleting: "Delete this export and start over")
+        XCTAssertTrue(app.buttons["Start export"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(inReach(app, app.buttons["Messages"]), "the tabs at the top are in sight")
     }
 
     /// A long PDF takes a while, and the share sheet has to open whatever tab is up by then.
