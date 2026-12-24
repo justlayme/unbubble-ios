@@ -72,6 +72,8 @@ extension ExportDocument {
             add("Volumes", "This record is in \(paging.volumes.formatted()) files. Messages and pages are numbered on from one to the next", isExtra: true)
         }
         if let bates = options.bates, let paging { add("Page labels", "\(bates.label(page: 0)) to \(paging.isCounted ? bates.label(page: paging.pages - 1) : Self.uncounted)", isExtra: true) }
+        if let named { add("Names", named, isExtra: true) }
+        if record.redactor != nil { add("Redacted", redaction, isExtra: true) }
         if counts.scheduled > 0 { add("Scheduled", "\(counts.scheduled.formatted()) set to be sent later, which had not gone out when the chat was read", isExtra: true) }
 
         if counts.unknown > 0 {
@@ -128,6 +130,7 @@ extension ExportDocument {
                 + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later")
         }
         if let paging { add("Pages", paging.isCounted ? paging.pages.formatted() : Self.uncounted) }
+        if let first = record.firstReadAt { add("First read on", "\(long.string(from: first)). Newer messages were added since") }
         if let read = record.readAt { add("Messages read on", long.string(from: read)) }
         add("File made on", long.string(from: Date()))
         add("Time zone", zone.identifier)
@@ -149,14 +152,35 @@ extension ExportDocument {
 
     private static let doubtLabels: Set<String> = [
         "Sender unknown", "Senders", "Dates chosen", "Read from", "Read back to", "Phone's history", "Not included", "Not read", "Skipped",
-        "Photos skipped", "Photos not read", "Busy stretches", "Photos and files", "Clocks went back", "Scheduled",
+        "Photos skipped", "Photos not read", "Busy stretches", "Photos and files", "Clocks went back", "Scheduled", "Redacted",
     ]
 
     /// The facts that say what isn't there, or isn't sure.
     var doubts: [Fact] { facts(fingerprint: "").filter { Self.doubtLabels.contains($0.label) } }
 
     /// Whether the CSV this SHA-256 is of was made with anything but today's choices.
-    private var changesSpreadsheet: Bool { options.moreColumns || options.days != nil || options.numbering != .file || options.includesScheduled }
+    private var changesSpreadsheet: Bool { options.moreColumns || options.days != nil || options.numbering != .file || options.includesScheduled || counts.redacted > 0 }
+
+    /// How much was left out by choice, and that it isn't here in any form.
+    var redaction: String {
+        let parts = [(counts.redactedMessages, "message", "messages"), (counts.redactedPassages, "passage of text", "passages of text"), (counts.redactedFiles, "photo or file", "photos and files")]
+            .filter { $0.0 > 0 }.map { "\($0.0.formatted()) \($0.0 == 1 ? $0.1 : $0.2)" }
+        return parts.isEmpty ? "Nothing in these messages. Other parts of the chat, or names in it, are redacted by the person exporting"
+            : ListFormatter.localizedString(byJoining: parts) + ", by the person exporting. Each place is marked, and what was there is not in this file"
+    }
+
+    /// Which names are the reader's own, and what Messages has for them.
+    private var named: String? {
+        var parts = chatInMessages.map { ["the chat is \"\($0)\""] } ?? []
+        for person in people where isRenamed(person) {
+            parts.append("\"\(person.name)\" is " + person.given.prefix(4).map { $0.label.isEmpty ? "a sender with no name" : "\"\($0.label)\"" }.joined(separator: " and "))
+        }
+        return parts.isEmpty ? nil : "Some were given by the person exporting. In Messages, \(parts.joined(separator: "; "))"
+    }
+
+    private func isRenamed(_ person: Person) -> Bool {
+        options.usesOwnNames && person.given.contains { record.ownName($0.label, options) == person.name && $0.label != person.name }
+    }
 
     /// Who made the file, what it holds and what its SHA-256 is of.
     func note(for kind: ExportOptions.Format) -> String {
@@ -213,7 +237,7 @@ extension ExportDocument {
         let order: [Sides.Side] = [.me, .them, .unknown]
         for person in order.flatMap({ side in people.filter { $0.side == side } }) where person.side != .unknown || person.messages > 0 {
             var name = person.name.isEmpty ? "Unknown" : person.name
-            if fields.contains(.givenNames), person.given.map(\.label) != [name] {
+            if fields.contains(.givenNames) || isRenamed(person), person.given.map(\.label) != [name] {
                 let names = person.given.prefix(6).map { $0.label.isEmpty ? "no name" : $0.label }
                 name += "\n\(deviceName)'s names: " + names.joined(separator: ", ") + (person.given.count > 6 ? " and \(person.given.count - 6) more" : "")
             }
@@ -245,7 +269,7 @@ extension ExportDocument {
     /// Who sent it, or that both people come under this one name.
     func senderLine(_ item: Item) -> String {
         guard item.isShared else { return item.sender }
-        return item.message.label.isEmpty ? "Unknown" : "Unknown (iPhone's name: \(item.sender))"
+        return item.message.label.isEmpty ? "Unknown" : "Unknown (iPhone's name: \(item.phoneSender))"
     }
 
     /// Its photos and files by name, or that it shows one that isn't here.

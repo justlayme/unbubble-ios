@@ -122,6 +122,19 @@ struct Sides: Sendable, Equatable {
         self.toAsk = toAsk
     }
 
+    /// The same sides under other labels, for a file some names are left out of: who is who was
+    /// settled by the names as they were.
+    func relabeled(_ labels: [String: String]) -> Sides {
+        guard !labels.isEmpty else { return self }
+        let moved = Dictionary(labels.map { (Self.normalized($0.key), Self.normalized($0.value)) }, uniquingKeysWith: { a, _ in a })
+        func move<T>(_ values: [String: T]) -> [String: T] { Dictionary(values.map { (moved[$0.key] ?? $0.key, $0.value) }, uniquingKeysWith: { a, _ in a }) }
+        return Sides(sides: move(sides), bases: move(bases), oneName: oneName, toAsk: toAsk.map { moved[$0] ?? $0 })
+    }
+
+    private init(sides: [String: Side], bases: [String: Basis], oneName: Bool, toAsk: [String]) {
+        (self.sides, self.bases, self.oneName, self.toAsk) = (sides, bases, oneName, toAsk)
+    }
+
     func side(of label: String) -> Side { sides[Self.normalized(label)] ?? .unknown }
     func basis(of label: String) -> Basis { bases[Self.normalized(label)] ?? .unknown }
 

@@ -119,6 +119,37 @@ struct ProgressStore {
         tidy(keeping: [])
     }
 
+    /// A place made up again from the messages, for a chat whose own can be read no more: it is
+    /// damaged, or gone, and the messages are all there. Nil when there is nothing to go by, and
+    /// when the phone is only locked. The read is taken to have stopped at its oldest message,
+    /// which is all that is known of it, so nothing made from it says that more was looked for.
+    static func rebuilt(_ folder: URL) -> ExportProgress? {
+        let place = folder.appending(path: "progress.json"), file = folder.appending(path: "messages.jsonl")
+        if FileManager.default.fileExists(atPath: place.path) {
+            guard let data = try? Data(contentsOf: place), (try? JSONDecoder().decode(ExportProgress.self, from: data)) == nil else { return nil }
+        }
+        var progress = ExportProgress(), kinds = ExportProgress.Kinds()
+        let entries = ExportLog.entries(folder.appending(path: "log.jsonl"))
+        let readAt = entries.last { $0.event == ExportLog.Event.finished.rawValue }?.at
+            ?? (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
+        guard (try? MessageFile.forEach(in: file, { message in
+            kinds.add(message, readAt: readAt)
+            guard !message.isPending(readAt: readAt) else { return }
+            let label = Sides.normalized(message.label)
+            progress.labels[label, default: 0] += 1
+            if progress.shown[label] == nil { progress.shown[label] = message.label }
+            progress.days[String(message.stamp.prefix(10)), default: 0] += 1
+        })) != nil, let oldest = kinds.oldest, let newest = kinds.newest else { return nil }
+        // "Alex Rivera", or "Alex Rivera, from 2026-01-01 on, as was asked for".
+        progress.chat = entries.first { $0.event == ExportLog.Event.began.rawValue }?.note.map { $0.replacing(#/, from \d{4}-\d{2}-\d{2} on, as was asked for$/#, with: "") } ?? ""
+        progress.read = kinds.counts.values.reduce(0, +)
+        (progress.kinds, progress.scheduled) = (kinds.counts, kinds.pending.count)
+        (progress.oldest, progress.newest, progress.readAt) = (oldest, newest, readAt)
+        (progress.endMs, progress.lowMs, progress.topMs) = (oldest * 1000, oldest * 1000, max(newest, readAt) * 1000)
+        (progress.finished, progress.isCut) = (true, true)
+        return progress
+    }
+
     private func tidy(keeping: [URL]) {
         let kept = Set(keeping.map(\.lastPathComponent))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []

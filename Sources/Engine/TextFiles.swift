@@ -128,7 +128,11 @@ extension Exporter {
         }
         struct Counts: Encodable { let messages, sent, received, unknown, reactions, stickers, scheduled, attachments: Int }
         let format = "unbubble.messages", version = 1
-        let conversation: String, exportedBy: String, messagesReadWith: String?, fileMadeWith: String?, preparedBy: String?, caseName: String?, caseNumber: String?, exhibit: String?
+        let conversation: String
+        /// Only in a file that goes by the reader's names, or leaves something out.
+        let conversationInMessages: String?, redacted: Redactions?
+        struct Redactions: Encodable { let messages, passages, photosAndFiles: Int; let about: String }
+        let exportedBy: String, messagesReadWith: String?, fileMadeWith: String?, preparedBy: String?, caseName: String?, caseNumber: String?, exhibit: String?
         let messagesReadAt: String?, fileMadeAt: String, timeZone: String
         let numbering: String
         let datesChosen: Span?
@@ -190,7 +194,9 @@ extension Exporter {
         default: nil
         }
         return Head(
-            conversation: record.chat, exportedBy: "Unbubble", messagesReadWith: document.readWith, fileMadeWith: document.madeWith, preparedBy: given(options.exporter),
+            conversation: record.chat, conversationInMessages: document.chatInMessages,
+            redacted: record.redactor == nil ? nil : .init(messages: counts.redactedMessages, passages: counts.redactedPassages, photosAndFiles: counts.redactedFiles, about: document.redaction),
+            exportedBy: "Unbubble", messagesReadWith: document.readWith, fileMadeWith: document.madeWith, preparedBy: given(options.exporter),
             caseName: given(options.caseName), caseNumber: given(options.caseNumber), exhibit: given(options.exhibit),
             messagesReadAt: record.readAt.map(stamp.string), fileMadeAt: stamp.string(from: Date()), timeZone: document.zone.identifier,
             numbering: options.numbering == .wholeChat ? "whole chat" : "this file", datesChosen: document.filter.map { span($0.from, $0.to) },

@@ -178,9 +178,9 @@ final class ExportScreenTests: XCTestCase {
         for (url, bytes) in [(export.appending(path: "messages.jsonl"), 100), (export.appending(path: "attachments/a.jpg"), 2_000), (notes.appending(path: "notes.jsonl"), 30), (exhibits, 4)] {
             try Data(count: bytes).write(to: url)
         }
-        let use = StorageUse.measure(export: export, notes: notes, exhibits: exhibits)
+        let use = StorageUse.measure(chats: [export], notes: notes, exhibits: exhibits, search: folder.appending(path: "gone"))
         XCTAssertEqual([use.messages, use.photos, use.notes, use.exhibits], [100, 2_000, 30, 4])
-        XCTAssertEqual(StorageUse.measure(export: folder.appending(path: "gone"), notes: folder.appending(path: "gone"), exhibits: folder.appending(path: "gone")).messages, 0)
+        XCTAssertEqual(StorageUse.measure(chats: [folder.appending(path: "gone")], notes: folder.appending(path: "gone"), exhibits: folder.appending(path: "gone")).messages, 0)
         XCTAssertEqual(StorageUse.words(0), "Nothing")
     }
 }

@@ -17,13 +17,17 @@ final class ExportDocument: Sendable {
     let people: [Person]
     let counts: Counts
     private let voices: [String: Voice]
-    private let readAt: TimeInterval
+    private let waiting: ExportedMessage.Unsent
+    /// What Messages calls the chat, when the file goes by the reader's name for it.
+    let chatInMessages: String?
 
     /// What a sender label comes to. The same for every message that carries it.
     private struct Voice: Sendable {
         let side: Sides.Side
         let basis: Sides.Basis
         let sender: String
+        /// The name from Messages, where `sender` is one the reader gave.
+        let phoneSender: String
         let isShared: Bool
         var details: [PersonDetail]
     }
@@ -38,6 +42,9 @@ final class ExportDocument: Sendable {
         var attachmentsShown = 0, attachmentsWithout = 0
         var attachments = 0
         var byBasis: [Sides.Basis: Int] = [:]
+        /// Messages left out whole, passages taken out of others, and photos and files.
+        var redactedMessages = 0, redactedPassages = 0, redactedFiles = 0
+        var redacted: Int { redactedMessages + redactedPassages + redactedFiles }
     }
 
     struct Person: Sendable, Equatable {
@@ -58,9 +65,10 @@ final class ExportDocument: Sendable {
 
     init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = [], maker: ExportLog.Versions? = nil,
          measurements: Measurements? = nil) {
-        let options = options.format == .package ? options.forPackage : options
+        var options = options.format == .package ? options.forPackage : options
+        if let redactor = whole.redactor { options = redactor.strike(options) }
         self.options = options
-        self.log = log
+        self.log = whole.redactor?.strike(log) ?? log
         self.maker = maker
         self.measurements = measurements
         let zone = options.zone
@@ -73,16 +81,20 @@ final class ExportDocument: Sendable {
         }
         if options.includesScheduled { record = record.withScheduled() }
         if options.attachments == .left { record.attachments = [:] }
-        self.record = record
-        let readAt = (record.readAt ?? Date()).timeIntervalSince1970
-        self.readAt = readAt
+        let waiting = record.waiting
+        self.waiting = waiting
 
         var tallies: [String: Int] = [:]
         var counts = Counts()
         let hasScheduled = options.includesScheduled && !whole.scheduled.isEmpty
         for (index, message) in record.messages.enumerated() {
             tallies[message.label, default: 0] += 1
-            if hasScheduled, message.isPending(readAt: readAt) { counts.scheduled += 1 }
+            if message.redacted.isAny {
+                counts.redactedMessages += Int(message.redacted.messages)
+                counts.redactedPassages += Int(message.redacted.passages)
+                counts.redactedFiles += Int(message.redacted.files)
+            }
+            if hasScheduled, message.isPending(waiting) { counts.scheduled += 1 }
             switch message.type {
             case .reaction: counts.reactions += 1
             case .sticker: counts.stickers += 1
@@ -98,10 +110,18 @@ final class ExportDocument: Sendable {
         var people: [Person] = []
         var owner: [String: Int] = [:]
         let handles = (record.names + [record.chat]).filter { Sides.isHandle(Sides.normalized($0)) }
+        // One name for each side, however many labels it has: the one the reader gave its busiest.
+        var names: [Sides.Side: String] = [:]
+        if options.usesOwnNames, !record.ownNames.isEmpty {
+            for (label, _) in tallies.sorted(by: { ($0.value, $1.key) > ($1.value, $0.key) }) {
+                let side = record.side(of: ExportedMessage(time: 0, stamp: "", label: label, text: "", kind: ""))
+                if side != .unknown, names[side] == nil, let name = record.ownName(label, options) { names[side] = name }
+            }
+        }
         for (label, messages) in tallies.sorted(by: { ($0.value, $1.key) > ($1.value, $0.key) }) {
             let sample = ExportedMessage(time: 0, stamp: "", label: label, text: "", kind: "")
             let side = record.side(of: sample)
-            let sender = record.sender(of: sample)
+            let phoneSender = record.sender(of: sample), sender = names[side].flatMap { side == .unknown ? nil : $0 } ?? record.ownName(label, options) ?? phoneSender
             let basis = side == .unknown ? Sides.Basis.unknown : record.sides.basis(of: label)
             let given = Person.Given(label: label == Sides.noSender ? "" : label.trimmingCharacters(in: .whitespacesAndNewlines), messages: messages, basis: basis)
             let own = Sides.isHandle(Sides.normalized(label)) ? [PersonDetail(side: side, value: given.label, source: .messages)] : []
@@ -114,7 +134,7 @@ final class ExportDocument: Sendable {
                 owner[label] = people.count
                 people.append(Person(name: sender, side: side, given: [given], details: own, messages: messages))
             }
-            voices[label] = Voice(side: side, basis: basis, sender: sender, isShared: record.isShared(sample), details: [])
+            voices[label] = Voice(side: side, basis: basis, sender: sender, phoneSender: phoneSender, isShared: record.isShared(sample), details: [])
             switch side {
             case .me: counts.sent += messages
             case .them: counts.received += messages
@@ -124,7 +144,7 @@ final class ExportDocument: Sendable {
         }
         if counts.scheduled > 0 {
             // Nobody has sent these yet, so they are on nobody's count of messages.
-            for message in record.messages where message.isPending(readAt: readAt) {
+            for message in record.messages where message.isPending(waiting) {
                 if let at = owner[message.label] { people[at].messages -= 1 }
                 if let basis = voices[message.label]?.basis { counts.byBasis[basis, default: 0] -= 1 }
                 switch voices[message.label]?.side {
@@ -148,6 +168,9 @@ final class ExportDocument: Sendable {
         }
         for (label, at) in owner { voices[label]?.details = people[at].details }
         counts.byBasis = counts.byBasis.filter { $0.value > 0 }
+        // Only now: who is who goes by the names Messages gave.
+        if options.usesOwnNames, !record.title.isEmpty { (chatInMessages, record.chat) = (record.chat, record.title) } else { chatInMessages = nil }
+        self.record = record
         self.voices = voices
         self.people = people
         self.counts = counts
@@ -159,7 +182,7 @@ final class ExportDocument: Sendable {
 
     /// The first and last message that went out: the span the cover gives.
     var span: (first: TimeInterval, last: TimeInterval)? {
-        let sent = counts.scheduled == 0 ? nil : record.messages.filter { !$0.isPending(readAt: readAt) }
+        let sent = counts.scheduled == 0 ? nil : record.messages.filter { !$0.isPending(waiting) }
         guard let first = (sent ?? record.messages).first?.time, let last = (sent ?? record.messages).last?.time else { return nil }
         return (first, last)
     }
@@ -190,13 +213,15 @@ final class ExportDocument: Sendable {
         var basis: Sides.Basis { voice?.basis ?? .unknown }
         /// The one name this person goes by in the file.
         var sender: String { voice?.sender ?? "Unknown" }
+        /// The one Messages has for them, which the spreadsheet always keeps to.
+        var phoneSender: String { voice?.phoneSender ?? "Unknown" }
         /// The name exactly as iPhone gave it, blank when it gave none.
         var givenSender: String { message.label == Sides.noSender ? "" : message.label }
         /// Both people's messages carry this name.
         var isShared: Bool { voice?.isShared ?? false }
         var details: [PersonDetail] { voice?.details ?? [] }
         /// It had not been sent when the chat was read.
-        var isPending: Bool { document.counts.scheduled > 0 && message.isPending(readAt: document.readAt) }
+        var isPending: Bool { document.counts.scheduled > 0 && message.isPending(document.waiting) }
         var attachments: [SavedAttachment] { document.record.attachments[index] ?? [] }
         /// It has text, and a photo or file that isn't here. Without text the placeholder says so.
         var lacksAttachment: Bool { attachments.isEmpty && message.showsAttachment && !text.isEmpty }

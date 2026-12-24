@@ -19,11 +19,12 @@ enum Exporter {
     static let notIncluded = "not included"
 
     enum Failure: LocalizedError {
-        case nothing, noSpace
+        case nothing, noSpace, redactionsShut
 
         var errorDescription: String? {
             switch self {
             case .nothing: "There are no messages on those dates."
+            case .redactionsShut: "What you redacted in this chat can't be read just now, so nothing was made. Keep this \(deviceName) unlocked and try again."
             case .noSpace: "There isn't enough free space on this \(deviceName) for the whole file. Free some space and try again."
             }
         }
@@ -66,7 +67,8 @@ enum Exporter {
         let day = fixed("yyyy-MM-dd", zone: document.zone)
         let from = record.messages.first.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
         let to = record.messages.last.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
-        return "Unbubble - \(safe) - \(from) to \(to)"
+        // Nobody should mistake it for the whole, or send the other one by accident.
+        return "Unbubble - \(safe) - \(from) to \(to)" + (record.redactor == nil ? "" : " - redacted")
     }
 
     /// A name every computer can save a file under and write on one line: without what a folder's
@@ -150,7 +152,7 @@ enum Exporter {
         var chunk = ""
         for item in document.items {
             let when = item.date, saved = item.attachments
-            var row = [item.message.stamp, date.string(from: when), time.string(from: when), item.sender,
+            var row = [item.message.stamp, date.string(from: when), time.string(from: when), item.phoneSender,
                        direction(item), item.isPending ? "Scheduled" : item.message.isReaction ? "Reaction" : "Message", item.body,
                        item.lacksAttachment ? notIncluded : saved.map { "attachments/\($0.file)" }.joined(separator: "; ")]
             if hasMore {

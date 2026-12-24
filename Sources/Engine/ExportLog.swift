@@ -23,6 +23,14 @@ final class ExportLog {
         case detailAdded, detailRemoved
         /// Saved photos and files were deleted from the app, and the messages kept.
         case filesDeleted
+        /// Read on to the newest message, for a chat that was saved before.
+        case updated
+        /// The reader gave the chat or a person a name of their own, or took it back.
+        case renamed
+        /// Something was redacted, or put back. Neither what nor where is written down.
+        case redacted, unredacted
+        /// This is a copy of another saved chat: everything above happened to that one.
+        case duplicated
     }
 
     struct Versions: Codable, Equatable, Sendable {
@@ -50,6 +58,12 @@ final class ExportLog {
         var days: ExportOptions.Days?
         /// How it was made, without the case it is for.
         var options: ExportOptions
+        /// Since 1.5: which redactions it was made with (`Marks.revision`), and how many places
+        /// they left a mark in. Nil for a file with everything in it.
+        var redactions: String?
+        var redacted: Int?
+        /// Its SHA-256 and size are left out of a log that goes with other redactions.
+        var isWithheld: Bool?
     }
 
     struct Entry: Codable, Equatable, Sendable {
@@ -185,11 +199,17 @@ final class ExportLog {
             case .fileMade:
                 let file = entry.file
                 what = "Made a file (\(file?.format ?? ""))" + (entry.versions.map { " with Unbubble \($0.app) (\($0.build))" } ?? "") + ": \(file?.messages ?? 0) messages"
-                    + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")"
+                    + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + (file?.redacted.map { ", \($0) places redacted" } ?? "")
+                    + (file?.isWithheld == true ? ". Its size and SHA-256 are left out here, because it was not made with the redactions this file has" : ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")")
                     + (file?.manifest.map { ". SHA-256 of its \(file?.list ?? Exporter.PackageName.list) \($0)" } ?? "")
             case .detailAdded: what = "The person exporting added a contact detail: \(note)"
             case .detailRemoved: what = "The person exporting took off a contact detail they had added: \(note)"
             case .filesDeleted: what = "Deleted the \(entry.found ?? 0) photos and files that were saved with this chat"
+            case .updated: what = "Went back for newer messages, down to \(entry.from.map(date) ?? "")"
+            case .renamed: what = "The person exporting \(note). Every name Messages gave is kept as it was"
+            case .redacted: what = "The person exporting chose something to leave out of files. The messages in Unbubble are as they were"
+            case .unredacted: what = "The person exporting put back something that was left out of files"
+            case .duplicated: what = "Copied within Unbubble. Everything above is about the chat this is a copy of"
             case nil: what = entry.event
             }
             lines.append("\(time.string(from: Date(timeIntervalSince1970: entry.at)))  \(what)")

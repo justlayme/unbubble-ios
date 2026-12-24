@@ -207,6 +207,10 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var exhibit = ""
     var bates: Bates?
     var days: Days?
+    /// A copy with everything in it, for once, though something in the chat is redacted.
+    var showsRedacted = false
+    /// The names the reader gave this chat and its people, in place of the ones from Messages.
+    var usesOwnNames = false
 
     /// As every file was made before there was anything to choose, wherever the phone is.
     init() {}
@@ -246,6 +250,8 @@ struct ExportOptions: Codable, Equatable, Sendable {
         exhibit = values.lenient(.exhibit, "")
         bates = values.lenient(.bates, nil)
         days = values.lenient(.days, nil)
+        showsRedacted = values.lenient(.showsRedacted, false)
+        usesOwnNames = values.lenient(.usesOwnNames, false)
     }
 
     var zone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? .current }
@@ -269,6 +275,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         var next = ExportOptions()
         next.paper = paper
         (next.exporter, next.caseName, next.caseNumber, next.exhibit, next.days) = (exporter, caseName, caseNumber, exhibit, days)
+        (next.showsRedacted, next.usesOwnNames) = (showsRedacted, usesOwnNames)
         switch preset {
         case .simple: break
         case .spreadsheet: (next.format, next.moreColumns) = (.csv, true)
@@ -304,6 +311,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         var options = self
         (options.exporter, options.caseName, options.caseNumber, options.exhibit) = ("", "", "", "")
         (options.bates, options.days) = (nil, nil)
+        (options.showsRedacted, options.usesOwnNames) = (false, false)
         return options
     }
 

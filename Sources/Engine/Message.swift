@@ -9,11 +9,15 @@ struct ExportedMessage: Codable, Sendable {
     let stamp: String
     /// The sender as Messages labels them. Blank for a contact who isn't saved.
     let label: String
-    let text: String
+    var text: String
     let kind: String
+    /// What was taken out of it for a file. Never of a message as it is stored.
+    var redacted = Redacted()
+
+    private enum CodingKeys: String, CodingKey { case time, stamp, label, text, kind }
 
     func signed(_ label: String) -> ExportedMessage {
-        ExportedMessage(time: time, stamp: stamp, label: label, text: text, kind: kind)
+        ExportedMessage(time: time, stamp: stamp, label: label, text: text, kind: kind, redacted: redacted)
     }
 
     /// What iOS says a message is. Its MessageType has these four cases and no others, with
@@ -33,6 +37,18 @@ struct ExportedMessage: Codable, Sendable {
     /// had come is taken as any other message: iPhone doesn't say whether it went.
     func isPending(readAt: TimeInterval) -> Bool { time > readAt && type == .scheduled }
 
+    /// The same for a chat that was read again since: one that was waiting then, and has not come
+    /// back as sent, was cancelled, moved or is waiting still. It is not said to have gone out.
+    func isPending(_ unsent: Unsent) -> Bool {
+        type == .scheduled && (time > unsent.readAt || (!unsent.keys.isEmpty && unsent.keys.contains(Marks.key(self))))
+    }
+
+    struct Unsent: Sendable, Equatable {
+        var readAt: TimeInterval
+        /// `Marks.key` of those that were waiting when the chat was read before.
+        var keys: Set<String> = []
+    }
+
     var isReaction: Bool { kind.lowercased().contains("reaction") }
     /// iOS leaves an object-replacement character where an attachment sits, and
     /// a photo sent alone has no text at all.
@@ -49,9 +65,21 @@ struct SavedAttachment: Codable, Sendable {
     var name: String?
     /// What it is called in this app's folder, when that isn't `file`.
     var stored: String?
+    /// The folder it is in, which belongs to its chat. Never written down: a chat can be copied.
+    var folder: URL?
 
-    /// Where it is on this phone.
-    var url: URL { ExportEngine.attachmentsFolder.appending(path: stored ?? file) }
+    private enum CodingKeys: String, CodingKey { case time, file, bytes, name, stored }
+
+    init(time: TimeInterval, file: String, bytes: Int, name: String? = nil) {
+        (self.time, self.file, self.bytes, self.name) = (time, file, bytes, name)
+    }
+
+    /// What it is called in its folder, which no other file of the chat is.
+    var id: String { stored ?? file }
+
+    /// Where it is on this phone. Read into a record it knows its chat's folder; before that it
+    /// is the chat on the screen's.
+    var url: URL { (folder ?? ExportEngine.attachmentsFolder).appending(path: id) }
 
     /// Under a name any computer can write down. Files saved before 1.4 can carry a tab or
     /// another character with no shape, which no list of files can hold on one line.
@@ -59,7 +87,7 @@ struct SavedAttachment: Codable, Sendable {
         let plain = Exporter.plainName(file)
         guard plain != file else { return self }
         var named = SavedAttachment(time: time, file: plain, bytes: bytes, name: name)
-        named.stored = stored ?? file
+        (named.stored, named.folder) = (id, folder)
         return named
     }
 
@@ -306,6 +334,19 @@ struct ExportProgress: Codable, Sendable {
     /// file is made in, is what puts a message an hour early on the night clocks go back.
     var zones: [String] = []
 
+    // Since 1.5.
+
+    /// The read was finished once, whatever is going on now: the chat is the reader's, and
+    /// nothing a later read comes to takes it away.
+    var isKept = false
+    /// Set while only what is newer than the last read is being read.
+    var update: Update?
+    /// When the chat was first read, once it has been read again for newer messages.
+    var firstReadAt: TimeInterval?
+    /// Messages that were set to be sent later at an earlier read, and have not been seen sent.
+    var unsent: Set<String> = []
+    var waiting: ExportedMessage.Unsent { .init(readAt: readAt ?? Date().timeIntervalSince1970, keys: unsent) }
+
     init() {}
 
     /// Every field may be missing: an update must not lose the export on the phone.
@@ -365,6 +406,10 @@ struct ExportProgress: Codable, Sendable {
         floorMs = try values.decodeIfPresent(Double.self, forKey: .floorMs)
         secondLook = try values.decodeIfPresent(SecondLook.self, forKey: .secondLook)
         zones = values.lenient(.zones, [])
+        isKept = try read(.isKept, false)
+        update = try values.decodeIfPresent(Update.self, forKey: .update)
+        firstReadAt = try values.decodeIfPresent(TimeInterval.self, forKey: .firstReadAt)
+        unsent = try read(.unsent, [])
     }
 
     /// Every name the chosen chat goes by.
@@ -389,9 +434,11 @@ struct ExportProgress: Codable, Sendable {
         var pending: [ExportedMessage] = []
         var oldest, newest: TimeInterval?
 
-        mutating func add(_ message: ExportedMessage, readAt: TimeInterval) {
+        mutating func add(_ message: ExportedMessage, readAt: TimeInterval) { add(message, waiting: .init(readAt: readAt)) }
+
+        mutating func add(_ message: ExportedMessage, waiting: ExportedMessage.Unsent) {
             counts[message.type.rawValue, default: 0] += 1
-            guard !message.isPending(readAt: readAt) else { return pending.append(message) }
+            guard !message.isPending(waiting) else { return pending.append(message) }
             oldest = min(oldest ?? message.time, message.time)
             newest = max(newest ?? message.time, message.time)
         }
@@ -459,9 +506,9 @@ enum PhoneHistory {
 
 /// A finished read, ready to be written out.
 struct ExportRecord: Sendable {
-    let chat: String
+    var chat: String
     var messages: [ExportedMessage]
-    let sides: Sides
+    var sides: Sides
     /// By the message's position in `messages`.
     var attachments: [Int: [SavedAttachment]]
     let unread: Int
@@ -496,6 +543,15 @@ struct ExportRecord: Sendable {
     var historyEdge: Date?
     /// Where the phone was while the chat was read. Empty for a read from before that was kept.
     var phoneZones: [TimeZone] = []
+    /// Messages known not to have gone out, from an earlier read (`ExportProgress.unsent`).
+    var unsent: Set<String> = []
+    var firstReadAt: Date?
+    /// The reader's own names: for the chat, and for its senders by normalized label.
+    var title = ""
+    var ownNames: [String: String] = [:]
+    /// What was left out of everything here, by the reader's choice. Nil when nothing was.
+    var redactor: Redactor?
+    var waiting: ExportedMessage.Unsent { .init(readAt: (readAt ?? Date()).timeIntervalSince1970, keys: unsent) }
     /// How many messages the whole read holds, the ones not sent yet among them.
     var whole: Int?
     var wholeCount: Int { whole ?? max(part?.total ?? 0, numbers?.max() ?? 0, messages.count) }
@@ -536,15 +592,22 @@ struct ExportRecord: Sendable {
         var details: [PersonDetail] = []
         var historyEdge: Date?
         var phoneZones: [TimeZone] = []
+        var unsent: Set<String> = []
+        var firstReadAt: Date?
+        var title = ""
+        var ownNames: [String: String] = [:]
+        var redactor: Redactor?
     }
 
     /// Reads the stored messages a line at a time, oldest first. Call off the main thread.
     static func load(_ source: Source) throws -> ExportRecord {
         var messages = try MessageFile.read(source.messagesURL)
         var saved: [SavedAttachment] = []
-        let decoder = JSONDecoder()
+        let decoder = JSONDecoder(), folder = source.attachmentsURL.deletingLastPathComponent().appending(path: "attachments", directoryHint: .isDirectory)
         try? MessageFile.lines(in: source.attachmentsURL) { line in
-            if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item.named) }
+            guard var item = try? decoder.decode(SavedAttachment.self, from: line) else { return }
+            item.folder = folder
+            saved.append(item.named)
         }
         try Task.checkCancellation()
         // iPhone can hand over a photo and leave its message out: it gets a row of its own.
@@ -557,9 +620,22 @@ struct ExportRecord: Sendable {
             }
             messages.sort(by: MessageFile.inOrder)
         }
-        let readAt = (source.readAt ?? Date()).timeIntervalSince1970
-        let pending = messages.filter { $0.isPending(readAt: readAt) }
-        if !pending.isEmpty { messages.removeAll { $0.isPending(readAt: readAt) } }
+        // Which ones are still waiting is told by what they say, so before anything is taken out.
+        let waiting = ExportedMessage.Unsent(readAt: (source.readAt ?? Date()).timeIntervalSince1970, keys: source.unsent)
+        var isWaiting = messages.map { $0.isPending(waiting) }
+        var relabeled: [String: String] = [:]
+        if let redactor = source.redactor {
+            redactor.apply(to: &messages, &saved)
+            relabeled = redactor.labels(messages.map(\.label))
+            if !relabeled.isEmpty { messages = messages.map { message in relabeled[message.label].map(message.signed) ?? message } }
+        }
+        try Task.checkCancellation()
+        var pending: [ExportedMessage] = []
+        if isWaiting.contains(true) {
+            pending = zip(messages, isWaiting).filter(\.1).map(\.0)
+            messages = zip(messages, isWaiting).filter { !$0.1 }.map(\.0)
+        }
+        isWaiting = []
         var record = ExportRecord(chat: source.chat, messages: messages, sides: source.sides, attachments: matched(saved, to: messages),
                             unread: source.unread, capped: source.capped, gaps: source.gaps, oneSided: source.oneSided,
                             stoppedAt: source.stoppedAt, readAt: source.readAt, owedName: source.owedName)
@@ -572,9 +648,25 @@ struct ExportRecord: Sendable {
         record.details = source.details
         record.historyEdge = source.historyEdge
         record.phoneZones = source.phoneZones
+        record.unsent = Set(pending.map(Marks.key))
+        record.firstReadAt = source.firstReadAt
+        (record.title, record.ownNames) = (source.title, source.ownNames)
+        if let redactor = source.redactor { record.leaveOut(redactor, relabeled) }
         record.whole = messages.count + pending.count
         record.senders = record.sharedNames()
         return record
+    }
+
+    /// The names beside the messages, without what was redacted.
+    private mutating func leaveOut(_ redactor: Redactor, _ labels: [String: String]) {
+        self.redactor = redactor
+        sides = sides.relabeled(labels)
+        (chat, title, names, owedName) = (redactor.strike(chat), redactor.strike(title), names.map(redactor.strike), owedName.map(redactor.strike))
+        details = details.map { PersonDetail(side: $0.side, value: redactor.strike($0.value), source: $0.source, added: $0.added) }
+        ownNames = Dictionary(ownNames.map { label, name in
+            // The names are kept by normalized label, and a struck label has another.
+            (labels.first { Sides.normalized($0.key) == label }.map { Sides.normalized($0.value) } ?? redactor.strike(label), redactor.strike(name))
+        }, uniquingKeysWith: { a, _ in a })
     }
 
     /// A person can come under several labels: their name, and an email or number missing
@@ -670,6 +762,12 @@ struct ExportRecord: Sendable {
         case .me: return "Me"
         case .unknown: return "Unknown"
         }
+    }
+
+    /// The reader's name for whoever this label is.
+    func ownName(_ label: String, _ options: ExportOptions) -> String? {
+        guard options.usesOwnNames, let name = ownNames[Sides.normalized(label)], !name.isEmpty else { return nil }
+        return name
     }
 
     /// Both people's messages carry this one's name, so it doesn't say who sent it.

@@ -37,6 +37,18 @@ struct SecondLook: Codable, Sendable, Equatable {
     var parts: [Part]
 }
 
+/// Reading on to today for a chat that was read before.
+struct Update: Codable, Sendable, Equatable {
+    /// How far down to go, and from where on the chat has not been read. The two days between
+    /// are read twice: messages reach a phone late, and carry the time they were sent.
+    var down: Double
+    var known: Double
+    /// Shortcuts has answered, so the read is under way.
+    var isUnderWay = false
+    /// Messages the chat held before.
+    var before = 0
+}
+
 /// Where a read ends, and what it leaves out on the way. The engine asks; nothing here
 /// talks to the Shortcut.
 extension ExportProgress {
@@ -55,6 +67,7 @@ extension ExportProgress {
     /// How much of the read is done, from 0 to 1, by time and not by messages: how many
     /// there are nobody knows until they are read.
     var fraction: Double {
+        if let update { return update.isUnderWay ? min(1, max(0, (topMs - endMs) / max(topMs - update.down, 1))) : 0 }
         let top = floorMs == nil ? newest.map { $0 * 1000 } ?? endMs : topMs
         return min(1, max(0, 1 - (endMs - bottomMs) / max(top - bottomMs, 1)))
     }
@@ -141,6 +154,49 @@ extension ExportProgress {
             if part.isByChoice { pass(over: Stretch(from: part.from, to: to)) } else { gaps.append(Stretch(from: part.from, to: to)) }
         }
         secondLook = nil
+        stopMs = nil
+        endMs = lowMs
+        slow = nil
+    }
+
+    // MARK: Newer messages
+
+    static let overlapMs = 2 * 864e5
+
+    /// Sets out to read from now down to where the last read began. What that one still owed at
+    /// its top, for a name added on the way, is read with it. Nothing changes until Shortcuts
+    /// has answered. `waiting` are the messages that had not gone out yet at the last read.
+    mutating func beginUpdate(before: Int, waiting: Set<String>) -> Bool {
+        guard finished, update == nil, let last = (readAt ?? newest).map({ $0 * 1000 }) else { return false }
+        let known = min(last, againMs ?? last)
+        update = Update(down: max(bottomMs, known - Self.overlapMs), known: max(bottomMs, known), before: before)
+        unsent.formUnion(waiting)
+        (files, quotes) = (nil, nil)
+        (finished, isCut, isOut) = (false, false, false)
+        (slow, splitFromMs, failedMs) = (nil, nil, nil)
+        gapsInRow = 0
+        return true
+    }
+
+    /// Shortcuts has answered: the read begins at this moment, and the chat is as of now.
+    mutating func enterUpdate(now: TimeInterval, spans: ClosedRange<Double>, aim: Double) {
+        guard var update, !update.isUnderWay else { return }
+        update.isUnderWay = true
+        self.update = update
+        firstReadAt = firstReadAt ?? readAt
+        readAt = now
+        topMs = now * 1000 + Self.overlapMs
+        (endMs, stopMs, againMs) = (topMs, update.down, nil)
+        spanMs = min(usualSpan(aim: aim, in: spans), topMs - update.down)
+    }
+
+    /// Done, or stopped on the way: what is between is then a stretch passed over by choice,
+    /// which is said on every file and can be gone back for.
+    mutating func endUpdate() {
+        guard let done = update else { return }
+        update = nil
+        guard done.isUnderWay else { return }
+        if endMs > done.known { pass(over: Stretch(from: done.known, to: endMs)) }
         stopMs = nil
         endMs = lowMs
         slow = nil
