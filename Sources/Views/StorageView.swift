@@ -12,7 +12,7 @@ struct StorageView: View {
                 SmallLabel(text: "On this \(deviceName)", color: Theme.signal)
                 Text(use.map { StorageUse.words($0.total) } ?? "Counting").pageHeading()
                     .accessibilityIdentifier("storage-total")
-                Note("Everything Unbubble has read or made is here, and nowhere else. It is left out of iCloud and computer backups.")
+                Note("This is all that Unbubble keeps, and it is left out of iCloud and computer backups. Copies you saved or shared are yours, and are not counted here.")
             }
             if let use {
                 VStack(alignment: .leading, spacing: 0) {
@@ -26,7 +26,7 @@ struct StorageView: View {
                     part("Photos and files", use.photos, engine.savedFiles == 0 ? "None have been saved." : "\(engine.savedFiles.formatted()) saved with this chat.",
                          "Delete the photos and files", isShown: engine.savedFiles > 0 && engine.phase == .finished, what: engine.savedFiles == 1 ? "1 photo or file" : "\(engine.savedFiles.formatted()) photos and files",
                          note: "The messages stay. Unbubble can go back for the photos later, if they are still in Messages.") { engine.deleteFiles() }
-                    part("Files you made", use.files, "PDFs, spreadsheets and packages that are still in the app. Copies you saved or shared are not counted, and stay where they are.",
+                    part("Files you made", use.files, "PDFs, spreadsheets and packages that are still in the app. Copies you saved or shared stay where they are.",
                          "Delete the files you made", isShown: use.files > 0, what: "the files you made",
                          note: "The export they were made from stays, so you can make them again.") { engine.deleteMadeFiles() }
                     part("Notes", use.notes + use.notesFiles, notes.hasExport ? "\(notes.countText), and any files made from them." : "No notes have been read.",

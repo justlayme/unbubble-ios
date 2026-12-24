@@ -370,7 +370,7 @@ private struct ReadingView: View {
     private var detail: String {
         switch engine.phase {
         case .opening: pass == nil ? "Tap Always Allow whenever \(deviceName) asks, then pick the conversation." : "Tap Always Allow whenever \(deviceName) asks."
-        case .paused: engine.isHeld ? "You paused it, and it waits for you. Everything so far is saved on this \(deviceName). Resume to carry on from there\(pass == nil && !engine.hasExport ? "." : ", or stop with what you have.")"
+        case .paused: engine.isHeld ? "You paused it, and it waits for you. Everything so far is saved on this \(deviceName). Resume to carry on from there\(pass == nil && !engine.hasExport ? "." : pass == nil ? ", or finish with what you have." : ", or keep what you have.")"
             : !hasStarted ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
             : pass != nil ? "Nothing is lost. Every file so far is saved on this \(deviceName). Resume to carry on from there, or keep what you have."
             : "Nothing is lost. Everything so far is saved on this \(deviceName). Resume to carry on from there, or finish with what you have."

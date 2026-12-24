@@ -258,6 +258,7 @@ final class ExportEngine {
         let arguments = ProcessInfo.processInfo.arguments
         // UI tests: start from nothing, with or without the Shortcut added.
         if arguments.contains("-ub-clear") {
+            exhibits.clear()
             clear()
             (shortcutAdded, pageOpened) = (false, false)
         }

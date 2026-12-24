@@ -42,7 +42,17 @@ Every PDF also has an outline by month, and its web and email addresses can be t
 
 `Declaration` drafts a statement about an export, for the person who made it or, in the United States, for a qualified person under Rules 902(13) and 902(14), with blanks for what only they know. It is switched off (`Declaration.isReviewed`) until a lawyer has read the words, and the app shows no sign of it.
 
-Three parts have no screen yet: `PersonEntry` adds a typed number or email to a person, `ContactPicker` takes one from Apple's own picker, which needs no access to Contacts, and each keeps where it came from; `ExhibitList` keeps a list of several exports and writes it as a PDF or a CSV.
+`ExhibitList` keeps a list of the files made for one matter, from one chat or several, and writes it as a PDF or a CSV. It is kept apart from the exports and outlives them. It holds no messages.
+
+### The screens
+
+The short way is one tap: a row on the finished screen makes the usual file and opens the share sheet. Those rows never pick up what was chosen elsewhere, except the paper and the dates.
+
+**See it first, and choose more** (`ExportView`) has every choice there is, kept for the next time, and four sets to start from: Simple, For court, For a spreadsheet, Everything (`ExportOptions.Preset`). Its preview (`ExportPreview`) comes out of the same code as the file: a PDF's first and last pages and its page count, a spreadsheet's first rows, the top of a text file or web page. It is made off the main thread and starts over when a choice changes. A PDF can go straight to a printer, and the messages can be copied as text.
+
+**People** says who is who and how that is known, lets the reader say which one they are, and takes a number or email, typed or from Apple's own contact picker, which needs no access to Contacts. Each keeps where it came from (`PersonEntry`). **Storage** (`StorageUse`) shows what each kind of thing takes up and deletes it. A zip opened from Files goes to **Check an export**.
+
+`Pages` holds the one sheet all of these share, since two that come up at once cancel each other.
 
 ### Scheduled messages and stickers
 
@@ -53,6 +63,10 @@ What needs a new Shortcut, because Export 5 doesn't send it: whether a scheduled
 ### When a run stops
 
 Shortcuts ends a run whose action takes too long, and can't catch an error. The app then asks for the same stretch in smaller pieces, down to the one it can't get past, and says in the export which stretch that was. Photos and files work the same way: one that iPhone can't hand over costs only itself.
+
+### How far back, pausing and skipping
+
+A read goes back over everything unless the reader picks a month, three months, a year or a day. It then stops there, the first page says so, and the finished screen can read further back. Pause ends the run at its next request and keeps the place. When one stretch keeps ending runs, the reader can skip it: every file says what was left out, and by whose choice, and "Try the skipped parts again" goes back for those stretches and nothing else (`ReadPlan.swift`).
 
 ### Notes
 
@@ -79,5 +93,7 @@ open Unbubble.xcodeproj
 ```
 
 `dev/unit-tests-on-mac.sh` runs the unit tests on the Mac itself, with no project and no Simulator.
+
+The UI tests in `UITests/` need a Simulator: every screen goes through XCUITest's accessibility audit at the usual and the largest text size.
 
 Debug builds accept `-ub-token <token>` (Messages) and `-ub-notes-token <token>` (Notes; `dev/notes-e2e.sh` plays a run), which drives the receiver with scripted requests and no Shortcut behind it. The Simulator shares the Mac's loopback address, so a script on the Mac can play the part of the Shortcut. `dev/shortcut-e2e.py <simulator>` plays whole phones that way: chats split over two names, a message that ends every run, repeated deliveries, years of silence, photos iPhone can't hand over.

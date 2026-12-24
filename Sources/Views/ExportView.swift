@@ -139,7 +139,7 @@ struct ExportView: View {
     private var presets: some View {
         VStack(alignment: .leading, spacing: 10) {
             SmallLabel(text: "Start from").accessibilityAddTraits(.isHeader)
-            let columns = textSize >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+            let columns = textSize >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), spacing: 10, alignment: .top)]
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(ExportOptions.Preset.allCases, id: \.self) { preset in
                     let isChosen = engine.options.preset == preset

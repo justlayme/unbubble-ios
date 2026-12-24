@@ -202,7 +202,7 @@ struct FileBar: View {
                     // sheet prints too, and the number is on the finished screen.
                     if textSize.isAccessibilitySize { EmptyView() }
                     // A package has a page of its own, with its number.
-                    else if ready.manifest != nil { QuietButton(title: "Its number") { maker.show() } }
+                    else if ready.manifest != nil { QuietButton(title: "Number") { maker.show() } }
                     else if ready.isPDF { QuietButton(title: "Print") { maker.printReady() } }
                     QuietButton(title: "Done") { maker.dismissReady() }
                 }
