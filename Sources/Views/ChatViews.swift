@@ -160,6 +160,9 @@ struct MissingNote: View {
         if progress.unread > 0 {
             lines.append("up to \(progress.unread == 1 ? "1 message" : "\(progress.unread.formatted()) messages") \(deviceName) returned in a form that can't be read, counted across all chats")
         }
+        if progress.scheduled > 0 {
+            lines.append(progress.scheduled == 1 ? "1 message set to be sent later" : "\(progress.scheduled.formatted()) messages set to be sent later")
+        }
         if !progress.gaps.isEmpty {
             lines.append("what Shortcuts failed to read from " + Exporter.gaps(progress.gaps))
         }

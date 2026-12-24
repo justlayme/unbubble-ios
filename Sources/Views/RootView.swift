@@ -486,7 +486,7 @@ private struct FinishedView: View {
             // Installed: the CSV goes to the share sheet, where the reader picks The Grey
             // Mirror themselves (nothing is sent until they do). Not installed: its App Store page.
             if greyMirrorInstalled {
-                PrimaryButton(title: "Open in The Grey Mirror") { export(.csv) }
+                PrimaryButton(title: "Open in The Grey Mirror") { export(.csv, asUsual: true) }
             } else {
                 PrimaryButton(title: "Get The Grey Mirror") { openURL(ExportEngine.greyMirrorLink) }
             }
@@ -569,21 +569,15 @@ private struct FinishedView: View {
         Task { await engine.fetchFiles(within: days.map { $0.lowerBound...$0.upperBound }) }
     }
 
-    private enum Format { case pdf, csv, bundle }
-
-    private func export(_ format: Format) {
+    /// `asUsual` leaves out whatever was chosen for files: The Grey Mirror reads Unbubble's
+    /// spreadsheet by its usual columns.
+    private func export(_ format: ExportOptions.Format, asUsual: Bool = false) {
         let title = switch format { case .csv: "CSV"; case .pdf: "PDF"; case .bundle: "CSV with attachments" }
-        let dates = engine.someDates ? (from: engine.fromDate, to: engine.toDate) : nil
-        let engine = engine
-        engine.maker.make(title) { report in
-            var record = try await engine.record()
-            if let dates { record = record.within(from: dates.from, to: dates.to) }
-            return switch format {
-            case .csv: try Exporter.csv(record)
-            case .bundle: try Exporter.bundle(record)
-            case .pdf: try Exporter.pdf(record, progress: report)
-            }
-        }
+        var options = asUsual ? ExportOptions() : engine.options
+        options.format = format
+        options.days = engine.someDates ? ExportOptions.Days(from: engine.fromDate, to: engine.toDate) : nil
+        let engine = engine, chosen = options
+        engine.maker.make(title) { report in try await engine.file(chosen, progress: report) }
     }
 }
 
