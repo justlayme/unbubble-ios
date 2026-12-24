@@ -21,10 +21,21 @@ final class Pages {
     }
 
     var page: Page?
-    /// A file to make once the page has closed, so that the share sheet has somewhere to open.
-    var order: (options: ExportOptions, handOff: FileMaker.HandOff?)?
+    /// What to do once the page has closed, so that a share sheet, or Shortcuts, has somewhere to open.
+    enum Order { case make(ExportOptions, FileMaker.HandOff?), fetchPhotos }
+    var order: Order?
 
-    func check(_ url: URL? = nil) { page = .check(UUID(), url) }
+    /// Opens the check, on a file another app handed over if there is one. The page takes the
+    /// file into its own keeping, and deletes it when it closes.
+    func check(_ url: URL? = nil) { page = .check(UUID(), url.map(TemporaryFiles.claim)) }
+
+    /// Shows what a finished package has to say, unless another page is up: that one stays, with
+    /// what is typed in it, and this follows when it closes.
+    func showFinished(_ maker: FileMaker) {
+        guard page == nil, let file = maker.showing else { return }
+        maker.showing = nil
+        page = .package(file)
+    }
 }
 
 struct PageView: View {
@@ -37,7 +48,7 @@ struct PageView: View {
         case .exhibits: ExhibitsView()
         case .storage: StorageView()
         case .package(let file): PackageResult(file: file)
-        case .check(_, let url): CheckView(opened: url)
+        case .check(let visit, let url): CheckView(opened: url).id(visit)
         }
     }
 }
@@ -45,12 +56,15 @@ struct PageView: View {
 /// A page of its own over the main screen: one readable column, a title and Done.
 struct SheetPage<Content: View, Foot: View>: View {
     let title: String
+    /// Goes back to the top whenever this changes: something new is there.
+    let topped: Bool
     @ViewBuilder let content: Content
     @ViewBuilder let foot: Foot
+    @State private var scroll = ScrollPosition(edge: .top)
     @Environment(\.dismiss) private var dismiss
 
-    init(title: String, @ViewBuilder content: () -> Content, @ViewBuilder foot: () -> Foot = { EmptyView() }) {
-        (self.title, self.content, self.foot) = (title, content(), foot())
+    init(title: String, topped: Bool = false, @ViewBuilder content: () -> Content, @ViewBuilder foot: () -> Foot = { EmptyView() }) {
+        (self.title, self.topped, self.content, self.foot) = (title, topped, content(), foot())
     }
 
     var body: some View {
@@ -61,6 +75,8 @@ struct SheetPage<Content: View, Foot: View>: View {
                     .padding(22)
                     .frame(maxWidth: .infinity)
             }
+            .scrollPosition($scroll)
+            .onChange(of: topped) { _, on in if on { scroll.scrollTo(edge: .top) } }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) { foot }
             .background(Theme.ground.ignoresSafeArea())

@@ -24,8 +24,9 @@ final class ExhibitList {
         var bates: ExportOptions.Bates?
         var file: String
         var sha256: String
-        /// For a package, the SHA-256 of its list of files.
+        /// For a package or a PDF zipped with its list, the SHA-256 of the list, and its name.
         var manifest: String?
+        var list: String?
         var madeAt: TimeInterval
         var caseName = "", caseNumber = "", preparedBy = ""
 
@@ -74,6 +75,25 @@ final class ExhibitList {
         let own = entries.firstIndex { $0.id == entry.id }, taken = entries.firstIndex { $0.id != entry.id && Self.isSame($0.label, entry.label) }
         guard taken == nil || (replacing && own == nil) else { throw Failure.taken(entry.label) }
         if let at = own ?? taken { try save(entries.enumerated().map { $0 == at ? entry : $1 }) } else { try save(entries + [entry]) }
+    }
+
+    func holds(_ entry: Entry) -> Bool { entries.contains { $0.sha256 == entry.sha256 } }
+
+    /// Its own letter, or the next free one when it has none or another file has it.
+    func label(for entry: Entry) -> String {
+        let own = Self.plain(entry.label)
+        return own.isEmpty || entries.contains { Self.isSame($0.label, own) } ? nextLabel : own
+    }
+
+    /// Adds a file that was made, once, and says how that went.
+    func take(_ entry: Entry) -> String {
+        if let there = entries.first(where: { $0.sha256 == entry.sha256 }) { return "It is on the list already, as Exhibit \(there.label)." }
+        var entry = entry
+        (entry.id, entry.label) = (UUID(), label(for: entry))
+        do {
+            try add(entry)
+            return "Added as Exhibit \(entry.label)."
+        } catch { return error.localizedDescription }
     }
 
     func remove(_ id: Entry.ID) throws {
@@ -211,7 +231,7 @@ final class ExhibitList {
             if caseNumber == nil { rows.append(("Case number", entry.caseNumber)) }
             if preparedBy == nil { rows.append(("Prepared by", entry.preparedBy)) }
             rows += [("File", entry.file), ("File made on", long.string(from: Date(timeIntervalSince1970: entry.madeAt))), ("SHA-256 of the file", entry.sha256),
-                     ("SHA-256 of its manifest.sha256", entry.manifest ?? "")]
+                     ("SHA-256 of its \(entry.list ?? Exporter.PackageName.list)", entry.manifest ?? "")]
             blocks += rows.filter { !$0.1.isEmpty }.map { .row($0, $1) }
             blocks.append(.space)
         }
@@ -221,7 +241,7 @@ final class ExhibitList {
 
     nonisolated static func csv(_ entries: [Entry]) -> Data {
         var rows = [["Exhibit", "What it is", "Conversation", "First day", "Last day", "Time zone", "Messages", "First message number", "Last message number", "Pages",
-                     "First page label", "Last page label", "File", "SHA-256 of the file", "SHA-256 of its manifest.sha256", "File made on", "Case", "Case number", "Prepared by"]]
+                     "First page label", "Last page label", "File", "SHA-256 of the file", "SHA-256 of its list of files", "File made on", "Case", "Case number", "Prepared by"]]
         for entry in entries {
             let zone = TimeZone(identifier: entry.timeZone) ?? .current, day = Exporter.fixed("yyyy-MM-dd", zone: zone), stamp = Exporter.fixed("yyyy-MM-dd'T'HH:mm:ssxxx", zone: zone)
             func date(_ time: TimeInterval?) -> String { time.map { day.string(from: Date(timeIntervalSince1970: $0)) } ?? "" }

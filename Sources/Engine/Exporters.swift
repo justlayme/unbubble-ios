@@ -45,7 +45,7 @@ enum Exporter {
         switch document.options.format {
         case .pdf: try paged(document, progress: progress)
         case .csv: ExportFile(url: try csv(document))
-        case .bundle: ExportFile(url: try bundle(document))
+        case .bundle: ExportFile(url: try bundle(document, progress: progress))
         case .text: ExportFile(url: try text(document))
         case .html: ExportFile(url: try html(document, progress: progress))
         case .json: ExportFile(url: try json(document))
@@ -84,7 +84,8 @@ enum Exporter {
         return String(plain)
     }
 
-    /// Where a preview writes: a finished file of the same name may be waiting to be shared.
+    /// Where the files of one job go, or those of a preview: another file of the same name may
+    /// be waiting to be shared, or still be being thrown away.
     @TaskLocal static var place: URL?
 
     /// Created empty with complete-unless-open protection, which the writers keep.
@@ -194,24 +195,47 @@ enum Exporter {
 
     // MARK: Spreadsheet and attachments together
 
-    /// The CSV beside an attachments folder, zipped by iOS. The longer one explains itself.
-    static func bundle(_ document: ExportDocument) throws -> URL {
-        let name = base(document)
-        let fileManager = FileManager.default
-        let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? fileManager.removeItem(at: work) }
-        let folder = work.appending(path: name, directoryHint: .isDirectory)
-        let files = folder.appending(path: "attachments", directoryHint: .isDirectory)
-        try fileManager.createDirectory(at: files, withIntermediateDirectories: true)
-        try fileManager.moveItem(at: try csv(document), to: folder.appending(path: "Messages.csv"))
-        if document.options.moreColumns { try Data(columnGuide(document).utf8).write(to: folder.appending(path: "Column guide.txt")) }
-        for saved in document.record.attachments.values.joined() {
-            try Task.checkCancellation()
-            let source = saved.url
-            let target = files.appending(path: saved.file)
-            if (try? fileManager.linkItem(at: source, to: target)) == nil { try? fileManager.copyItem(at: source, to: target) }
+    /// The CSV beside an attachments folder, in a zip. The longer one explains itself. The photos
+    /// go straight from where they are kept into the zip, so no second copy is ever on the phone.
+    static func bundle(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> URL {
+        let name = base(document), work = workFolder()
+        defer { try? FileManager.default.removeItem(at: work) }
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let sheet = try $place.withValue(work) { try csv(document) }
+        let saved = document.record.attachments.sorted { $0.key < $1.key }.flatMap { index, files in files.map { (index: index, file: $0) } }
+        let total = Double(max(1, saved.reduce(0) { $0 + $1.file.bytes }))
+        return try zip(to: destination(name, "zip"), zone: document.zone) { zip in
+            try zip.add("\(name)/Messages.csv", from: sheet)
+            if document.options.moreColumns { try zip.add("\(name)/Column guide.txt", Data(columnGuide(document).utf8)) }
+            var seen: Set<String> = [], done = 0, reported = 0.0
+            for (index, file) in saved where seen.insert(file.file).inserted {
+                try Task.checkCancellation()
+                guard FileManager.default.isReadableFile(atPath: file.url.path) else { continue }
+                try zip.add("\(name)/attachments/\(file.file)", from: file.url, date: document[index].date, deflates: false) { count in
+                    done += count
+                    let value = min(1, Double(done) / total)
+                    if value - reported >= 0.005 { reported = value; progress(value) }
+                }
+            }
         }
-        return try zipped(folder, to: destination(name, "zip"))
+    }
+
+    /// Where a file is put together before it is handed over, gone again when that is done.
+    static func workFolder() -> URL { (place ?? TemporaryFiles.messages).appending(path: UUID().uuidString, directoryHint: .isDirectory) }
+
+    /// A zip that is whole or not there at all.
+    private static func zip(to url: URL, zone: TimeZone = .current, _ body: (ZipWriter) throws -> Void) throws -> URL {
+        do {
+            let zip = try ZipWriter(url, zone: zone)
+            try body(zip)
+            try zip.finish()
+            protect(url)
+            return url
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            if case CocoaError.fileWriteOutOfSpace = error { throw Failure.noSpace }
+            throw error
+        }
     }
 
     /// What each column of the longer spreadsheet means, and what it can't say.
@@ -244,19 +268,33 @@ enum Exporter {
             : doubts.map { "    \($0.label): \($0.value)" }.joined(separator: "\r\n"))
     }
 
-    /// A folder as one zip, made by iOS.
-    static func zipped(_ folder: URL, to url: URL) throws -> URL {
-        let fileManager = FileManager.default
-        try? fileManager.removeItem(at: url)
-        var failure: NSError?
-        var moved: Error?
-        NSFileCoordinator().coordinate(readingItemAt: folder, options: [.forUploading], error: &failure) { zipped in
-            do { try fileManager.copyItem(at: zipped, to: url) } catch { moved = error }
+    /// Kinds of file that are packed already: packing them again takes time and saves nothing.
+    private static let packedKinds: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "mov", "mp4", "m4v", "m4a", "mp3", "zip", "pdf"]
+
+    /// A folder as one zip, each file with the date it has. It can be stopped at any moment,
+    /// which iOS's own way of zipping a folder can't.
+    static func zipped(_ folder: URL, to url: URL, progress: (Double) -> Void = { _ in }) throws -> URL {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        var files: [(path: String, url: URL, date: Date)] = [], total = 0
+        func look(_ folder: URL, _ path: String) throws {
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() {
+                let next = folder.appending(path: name), values = try next.resourceValues(forKeys: Set(keys))
+                guard values.isRegularFile == true else { try look(next, path + name + "/"); continue }
+                files.append((path + name, next, values.contentModificationDate ?? Date()))
+                total += values.fileSize ?? 0
+            }
         }
-        if let error = failure ?? moved { throw error }
-        try? ZipNames.markUTF8(url)
-        protect(url)
-        return url
+        try look(folder, folder.lastPathComponent + "/")
+        var done = 0, reported = 0.0
+        return try zip(to: url) { zip in
+            for file in files {
+                try zip.add(file.path, from: file.url, date: file.date, deflates: !packedKinds.contains(file.url.pathExtension.lowercased())) { count in
+                    done += count
+                    let value = Double(done) / Double(max(total, 1))
+                    if value - reported >= 0.005 { reported = value; progress(value) }
+                }
+            }
+        }
     }
 
     // MARK: PDF
@@ -279,7 +317,7 @@ enum Exporter {
             let made = try TranscriptPDF(document).write(progress: progress) { _, _ in destination(name, "pdf") }
             return ExportFile(url: made.files[0], pages: made.pages.count)
         }
-        let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = workFolder()
         defer { try? FileManager.default.removeItem(at: work) }
         let folder = work.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -293,9 +331,10 @@ enum Exporter {
         }
         let sheet = folder.appending(path: "\(name).csv")
         try FileManager.default.moveItem(at: try csv(document), to: sheet)
-        try Data(manifest(document, made.files + [(sheet, "The same messages as a spreadsheet. Its SHA-256 is the one printed in the PDF")]).utf8)
-            .write(to: folder.appending(path: "Manifest.txt"))
-        return ExportFile(url: try zipped(folder, to: destination(name, "zip")), pages: made.pages)
+        let list = Data(try manifest(document, made.files + [(sheet, "The same messages as a spreadsheet. Its SHA-256 is the one printed in the PDF")]).utf8)
+        try list.write(to: folder.appending(path: PackageName.olderList))
+        return ExportFile(url: try zipped(folder, to: destination(name, "zip")), manifest: SHA256.hash(data: list).map { String(format: "%02x", $0) }.joined(),
+                          list: PackageName.olderList, pages: made.pages)
     }
 
     /// The PDF in one file or more, what each of them holds, and the pages of them all.
@@ -363,7 +402,12 @@ enum Exporter {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
-        while let piece = try autoreleasepool(invoking: { try handle.read(upToCount: 1 << 20) }), !piece.isEmpty { hash.update(data: piece) }
+        // A package can be gigabytes, and Cancel is on the screen all the while.
+        try Task.checkCancellation()
+        while let piece = try autoreleasepool(invoking: { try handle.read(upToCount: 1 << 20) }), !piece.isEmpty {
+            hash.update(data: piece)
+            try Task.checkCancellation()
+        }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 

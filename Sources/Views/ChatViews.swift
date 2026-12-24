@@ -149,20 +149,62 @@ struct MissedCard: View {
     @Environment(ExportEngine.self) private var engine
 
     var body: some View {
-        let messages = engine.missedMessages, files = engine.missedFiles
+        let messages = engine.missedMessages, files = engine.missedFiles, chosen = engine.skippedFiles
         if messages + files > 0 {
             OfferCard(accent: .orange) {
                 SmallLabel(text: "Skipped parts", color: .orange).accessibilityAddTraits(.isHeader)
                 Text(messages > 0 ? (messages == 1 ? "1 part of this chat isn't in this export." : "\(messages.formatted()) parts of this chat aren't in this export.")
-                     : files == 1 ? "The photos and files from 1 part of this chat were skipped." : "The photos and files from \(files.formatted()) parts of this chat were skipped.")
+                     : chosen == 0 ? couldNot(files) : skipped(chosen))
                     .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                if messages > 0, chosen > 0 { Note(skipped(chosen)) }
+                if messages > 0 || chosen > 0, files > chosen { Note(couldNot(files - chosen)) }
                 Note("Unbubble goes back for \(messages + files == 1 ? "it" : "them") and nothing else. Until then the first page of a PDF, text file or web page says what is missing. A plain CSV has no room for it.")
+                NumbersMoveNote()
                 SecondaryButton(title: "Try the skipped parts again", tint: .orange) { Task { await engine.trySkippedAgain() } }
             }
             .disabled(engine.maker.isBusy)
             .accessibilityElement(children: .contain)
         }
+    }
+
+    private func skipped(_ parts: Int) -> String { "You skipped the photos and files from \(parts == 1 ? "1 part" : "\(parts.formatted()) parts") of this chat." }
+    private func couldNot(_ moments: Int) -> String {
+        moments == 1 ? "The photos or files of 1 moment could not be copied: Shortcuts stopped there each time."
+            : "The photos or files of \(moments.formatted()) moments could not be copied: Shortcuts stopped there each time."
+    }
+}
+
+/// Said before anything that can put messages in the middle, once a file with numbers counted
+/// through the whole chat has been made: somebody may have quoted one.
+struct NumbersMoveNote: View {
+    @Environment(ExportEngine.self) private var engine
+
+    var body: some View {
+        if engine.hasNumbersOut {
+            Text("You have made a file with numbers counted through the whole chat. What is added here can move them, so a number you have already quoted may be another message in the next file.")
+                .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Messages came after the last look for photos, or were outside the days it was for.
+struct OwedPhotosCard: View {
+    @Environment(ExportEngine.self) private var engine
+
+    var body: some View {
+        let count = engine.photosOwed.count
+        OfferCard {
+            SmallLabel(text: "More photos and files", color: Theme.signal).accessibilityAddTraits(.isHeader)
+            Text(count == 1 ? "1 message shows a photo or file that Unbubble hasn't gone back for." : "\(count.formatted()) messages show photos or files that Unbubble hasn't gone back for.")
+                .font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Note("They came in after the last look, or are from days it wasn't for. Unbubble goes back for these and nothing else.")
+            NumbersMoveNote()
+            SecondaryButton(title: "Get these photos and files") { Task { await engine.fetchOwedFiles() } }
+        }
+        .disabled(engine.maker.isBusy)
+        .accessibilityElement(children: .contain)
     }
 }
 

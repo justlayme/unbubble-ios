@@ -14,6 +14,11 @@ struct UnbubbleApp: App {
                 .environment(notes)
                 .environment(pages)
                 .preferredColorScheme(.dark)
+                .task {
+                    // A file iOS opened the app with has been claimed long before this.
+                    try? await Task.sleep(for: .seconds(20))
+                    TemporaryFiles.sweepHandedOver()
+                }
                 // Shortcuts comes back through the run link when a Notes run ends, or a
                 // Messages one fails. Export 5 also opens unbubble://… to bring the app
                 // forward, which needs nothing more.

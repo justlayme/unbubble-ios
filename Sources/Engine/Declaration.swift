@@ -54,6 +54,7 @@ enum Declaration {
         var file: String
         var sha256: String
         var manifest: String?
+        var list: String?
         var paper: ExportOptions.Paper
     }
 
@@ -67,7 +68,7 @@ enum Declaration {
             labels: options.bates.flatMap { bates in file.pages.map { "\(bates.label(page: 0)) to \(bates.label(page: $0 - 1))" } },
             caseName: options.caseName, caseNumber: options.caseNumber, exhibit: document.exhibit,
             missing: document.doubts.map { .init(label: $0.label, value: $0.value) },
-            file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest, paper: options.paper)
+            file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest, list: file.list, paper: options.paper)
     }
 
     static func file(_ kind: Kind, _ facts: Facts, as form: Form) throws -> ExportFile {
@@ -177,6 +178,6 @@ enum Declaration {
     private static func files(_ facts: Facts, number: inout Int) -> [FlowPDF.Block] {
         number += 1
         return [.text("\(number). This statement is about the file below."), .row("File", facts.file), .row("SHA-256 of the file", facts.sha256)]
-            + (facts.manifest.map { [.row("SHA-256 of its \(Exporter.PackageName.list)", $0)] } ?? []) + [.note(ExportDocument.hashMeaning)]
+            + (facts.manifest.map { [.row("SHA-256 of its \(facts.list ?? Exporter.PackageName.list)", $0)] } ?? []) + [.note(ExportDocument.hashMeaning)]
     }
 }

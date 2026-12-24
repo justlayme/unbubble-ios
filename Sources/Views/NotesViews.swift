@@ -324,7 +324,7 @@ struct NotesFinishedView: View {
             if let folders { record = record.only(folders: folders) }
             guard !record.notes.isEmpty else { throw NotesExporter.Failure.noFolder }
             let url = switch format {
-            case .markdown: try NotesExporter.markdown(record)
+            case .markdown: try NotesExporter.markdown(record, progress: report)
             case .csv: try NotesExporter.csv(record)
             case .pdf: try NotesExporter.pdf(record, progress: report)
             }

@@ -124,6 +124,17 @@ struct FilePass: Codable, Sendable {
 
     var isDone: Bool { index >= windows.count }
 
+    /// Whether this look still has a moment to go to. One that takes several names in turn has
+    /// all of it left until the last.
+    func plans(at time: TimeInterval) -> Bool {
+        let left = names?.isEmpty == false ? windows[...] : windows[min(index, windows.count)...]
+        return left.contains { $0.from <= time * 1000 && time * 1000 <= $0.to }
+    }
+
+    func hasLooked(at time: TimeInterval) -> Bool {
+        windows[..<min(index, windows.count)].contains { $0.from <= time * 1000 && time * 1000 <= $0.to }
+    }
+
     /// Everything in the chat, in stretches short enough that a Find stays
     /// well under iOS's limit. `times` are seconds, newest first.
     static func plan(times: [TimeInterval]) -> FilePass {

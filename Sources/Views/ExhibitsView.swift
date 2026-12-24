@@ -8,51 +8,72 @@ struct ExhibitsView: View {
     @State private var failure: String?
 
     private var list: ExhibitList { engine.exhibits }
-    /// The file just made, when it isn't on the list yet.
-    private var ready: ExhibitList.Entry? {
-        engine.maker.ready?.exhibit.flatMap { entry in list.entries.contains { $0.sha256 == entry.sha256 } ? nil : entry }
-    }
+    /// Whatever was made from this chat and isn't on the list, newest first. A file that was sent
+    /// off weeks ago can still go on it, with the SHA-256 it had: made again it would have another.
+    private var waiting: [ExportEngine.Made] { engine.madeFiles.filter { !list.holds($0.exhibit) } }
+    @State private var showsAll = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var hasBar: Bool { maker.isBusy || maker.failure != nil || maker.ready != nil }
 
     var body: some View {
-        SheetPage(title: "Exhibit list") {
+        SheetPage(title: "Exhibit list", topped: hasBar && !FileBar.isPinned(textSize)) {
+            if hasBar, !FileBar.isPinned(textSize) { FileBar(maker: maker) }
             VStack(alignment: .leading, spacing: 8) {
                 Text(list.entries.isEmpty ? "Nothing on it yet" : list.entries.count == 1 ? "1 exhibit" : "\(list.entries.count.formatted()) exhibits").pageHeading()
                 Note("For files that go together, from one chat or several: which exhibit each one is, its dates, its pages and its SHA-256. The list stays when an export is deleted. It holds no messages and no files.")
             }
             if let failure { Text(failure).font(.subheadline.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            if let ready {
-                OfferCard {
-                    SmallLabel(text: "The file you just made", color: Theme.signal).accessibilityAddTraits(.isHeader)
-                    Text(ready.file).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                    SecondaryButton(title: "Add it as Exhibit \(label(for: ready))") { add(ready) }
-                }
-            } else if list.entries.isEmpty {
-                Note("Make a PDF, a spreadsheet or a package first. Then come back here to add it.")
-            }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(list.entries.enumerated()), id: \.element.id) { index, entry in row(entry, index) }
             }
+            made
             if !list.entries.isEmpty {
                 PrimaryButton(title: "Make a PDF of the list") { make(.pdf) }
                 QuietButton(title: "Make a CSV of the list") { make(.csv) }
                 Erase(title: "Delete the exhibit list", what: "the exhibit list", note: "The files on it are not touched.") { list.clear() }
             }
         } foot: {
-            if maker.isBusy || maker.failure != nil || maker.ready != nil { Foot { FileBar(maker: maker) } }
+            if hasBar, FileBar.isPinned(textSize) { Foot { FileBar(maker: maker) } }
         }
         .shares(maker)
         .sheet(item: $editing) { ExhibitEditor(entry: $0) }
     }
 
-    private func label(for entry: ExhibitList.Entry) -> String {
-        entry.label.isEmpty || list.entries.contains { $0.label.lowercased() == entry.label.lowercased() } ? list.nextLabel : entry.label
+    @ViewBuilder private var made: some View {
+        if !waiting.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SmallLabel(text: "Files you made from this chat", color: Theme.signal).accessibilityAddTraits(.isHeader).padding(.bottom, 12)
+                ForEach(waiting.prefix(showsAll ? waiting.count : 3)) { file in
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(file.exhibit.file).font(.subheadline.weight(.semibold))
+                            Text("Made \(Date(timeIntervalSince1970: file.exhibit.madeAt).formatted(date: .abbreviated, time: .shortened)) · \(facts(file.exhibit))")
+                                .font(.footnote).foregroundStyle(Theme.soft)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .combine)
+                        SecondaryButton(title: "Add it as Exhibit \(list.label(for: file.exhibit))") { add(file.exhibit) }
+                            .accessibilityHint(file.exhibit.file)
+                    }
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Seam() }
+                }
+                if waiting.count > 3 { QuietButton(title: showsAll ? "Show fewer" : "Show all \(waiting.count.formatted())") { showsAll.toggle() } }
+            }
+        } else if list.entries.isEmpty {
+            Note("Make a PDF, a spreadsheet or a package first. Then come back here to add it.")
+        }
     }
 
     private func add(_ entry: ExhibitList.Entry) {
-        var entry = entry
-        entry.label = label(for: entry)
-        change { try list.add(entry) }
-        if failure == nil { AccessibilityNotification.Announcement("Added as Exhibit \(entry.label).").post() }
+        let label = list.label(for: entry)
+        change {
+            var entry = entry
+            (entry.id, entry.label) = (UUID(), label)
+            try list.add(entry)
+        }
+        if failure == nil { AccessibilityNotification.Announcement("Added as Exhibit \(label).").post() }
     }
 
     private func change(_ work: () throws -> Void) {

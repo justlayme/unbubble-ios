@@ -16,7 +16,7 @@ struct StorageUse: Equatable, Sendable {
     /// Goes through every file there is. Call off the main thread.
     static func measure(export: URL = ExportEngine.folder, notes: URL = NotesEngine.folder, exhibits: URL = ExhibitList.usualURL) -> StorageUse {
         let photos = size(export.appending(path: "attachments", directoryHint: .isDirectory))
-        return StorageUse(messages: size(export) - photos, photos: photos, files: size(TemporaryFiles.messages) + size(TemporaryFiles.incoming),
+        return StorageUse(messages: size(export) - photos, photos: photos, files: [TemporaryFiles.messages, TemporaryFiles.incoming, TemporaryFiles.checking, TemporaryFiles.handedOver].map(size).reduce(0, +),
                           notes: size(notes), notesFiles: size(TemporaryFiles.notes), exhibits: size(exhibits))
     }
 

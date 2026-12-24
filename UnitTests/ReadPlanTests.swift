@@ -266,6 +266,185 @@ final class ReadPlanTests: XCTestCase {
         same(read, expected(without: gone))
     }
 
+    // MARK: Photos
+
+    /// A run that goes back for photos: one for every message in the window without words.
+    private func runForPhotos(stopAfter most: Int = .max, breaks: (TimeInterval) -> Bool = { _ in false }) async throws -> [ClosedRange<TimeInterval>] {
+        var next = try await post("begin", ["conversationName": "Alex Rivera", "shortcutVersion": "5"]), walked: [ClosedRange<TimeInterval>] = []
+        while next["next"] as? String == "files" {
+            let from = try XCTUnwrap(clock.date(from: next["wf"] as? String ?? "")).timeIntervalSince1970
+            let to = try XCTUnwrap(clock.date(from: next["wt"] as? String ?? "")).timeIntervalSince1970
+            let photos = phone.sent.filter { $0.chat == "Alex Rivera" && $0.text.isEmpty && $0.time > from && $0.time < to }
+            if photos.contains(where: { breaks($0.time) }) { return walked }
+            for photo in photos {
+                let file = TemporaryFiles.incoming.appending(path: UUID().uuidString)
+                try Data("photo \(photo.time)".utf8).write(to: file)
+                _ = await engine.receive(.init(path: "/unbubble/file", headers: ["x-unbubble-token": "plan", "x-unbubble-chat": "Alex%20Rivera", "x-unbubble-name": "IMG.jpg",
+                                                                                "x-unbubble-date": stamp.string(from: Date(timeIntervalSince1970: photo.time)).replacingOccurrences(of: "+", with: "%2B")],
+                                               body: Data(), file: file))
+            }
+            walked.append(from...to)
+            if walked.count == most {
+                engine.stopFiles()
+                return walked
+            }
+            next = try await post("files", ["n": "\(photos.count)", "bs": stamp.string(from: Date(timeIntervalSince1970: from)), "be": stamp.string(from: Date(timeIntervalSince1970: to))])
+        }
+        _ = try await post("finalize", [:])
+        return walked
+    }
+
+    /// What the finished screen offers is worked out a moment after the run is over.
+    private func waitForOwed(_ count: Int, line: UInt = #line) async throws {
+        for _ in 0..<100 where engine.photosOwed.count != count || engine.attachmentsShown == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(engine.photosOwed.count, count, line: line)
+    }
+
+    /// Every fifth day has a photo: 80 in all.
+    private func addPhotos() -> [TimeInterval] {
+        let times = stride(from: 0, to: 400, by: 5).map { now - 7_200 - Double($0) * 86_400 }
+        phone.sent += times.map { .init(time: $0, sender: "Alex Rivera", text: "", chat: "Alex Rivera") }
+        return times
+    }
+
+    func testPhotosOfMessagesReadLaterCanStillBeFetched() async throws {
+        let times = addPhotos()
+        engine.reach = .month
+        await engine.start()
+        try await run()
+        let floor = try XCTUnwrap(engine.progress.floorMs) / 1000, first = times.count { $0 >= floor }
+        try await waitForOwed(first)
+        XCTAssertTrue(engine.hasNoPhotosYet)
+        await engine.fetchFiles()
+        _ = try await runForPhotos()
+        XCTAssertEqual(engine.savedFiles, first)
+        try await waitForOwed(0)
+        XCTAssertFalse(engine.hasNoPhotosYet)
+
+        await engine.readFurther(to: .everything)
+        try await run()
+        XCTAssertNil(engine.progress.files)
+        try await waitForOwed(80 - first)
+        XCTAssertFalse(engine.hasFilesMissing, "these were never looked for")
+        await engine.fetchOwedFiles()
+        let walked = try await runForPhotos()
+        XCTAssertTrue(walked.allSatisfy { $0.upperBound < floor + 3 }, "only the new ones")
+        XCTAssertEqual(engine.savedFiles, 80)
+        try await waitForOwed(0)
+        XCTAssertFalse(engine.hasFilesMissing)
+    }
+
+    /// A look for some days leaves the others to be asked for, and so does one that was stopped
+    /// when the parts it had passed over are tried again.
+    func testNoLookLeavesPhotosOutOfReach() async throws {
+        let times = addPhotos()
+        await engine.start()
+        try await run()
+        try await waitForOwed(80)
+        await engine.fetchFiles(within: times[9]...times[0])
+        _ = try await runForPhotos()
+        XCTAssertEqual(engine.savedFiles, 10)
+        try await waitForOwed(70)
+
+        // Stuck on one moment, which the reader passes over, and stopped not long after.
+        await engine.fetchOwedFiles()
+        _ = try await runForPhotos { $0 == times[12] }
+        for _ in 0..<4 where engine.skippable == nil {
+            await engine.returned(RunReturn(try XCTUnwrap(URL(string: "unbubble://messages?result=cancel&run=plan"))))
+            guard engine.skippable == nil else { break }
+            await engine.resume()
+            _ = try await runForPhotos { $0 == times[12] }
+        }
+        XCTAssertNotNil(engine.skippable)
+        await engine.skipStretch()
+        XCTAssertEqual(engine.skippedFiles, 1, "by choice")
+        _ = try await runForPhotos(stopAfter: 5)
+        XCTAssertEqual(engine.missedFiles, 1)
+        let saved = engine.savedFiles
+        XCTAssertLessThan(saved, 30)
+        try await waitForOwed(0)
+        XCTAssertTrue(engine.progress.files?.stoppedEarly ?? false, "the rest has a button of its own")
+        await engine.trySkippedAgain()
+        let walked = try await runForPhotos()
+        XCTAssertEqual(walked.count, 1)
+        XCTAssertEqual(engine.missedFiles, 0)
+        XCTAssertEqual(engine.savedFiles, saved + 1)
+        try await waitForOwed(80 - saved - 1)
+        await engine.fetchOwedFiles()
+        _ = try await runForPhotos()
+        XCTAssertEqual(engine.savedFiles, 80)
+        try await waitForOwed(0)
+    }
+
+    /// An export whose photos were fetched by an earlier version has no note of where they looked.
+    func testALookFromBeforeSaysWhereItWent() async throws {
+        _ = addPhotos()
+        await engine.start()
+        try await run()
+        await engine.fetchFiles()
+        _ = try await runForPhotos()
+        try await waitForOwed(0)
+        // Half of them were never handed over.
+        let list = ExportEngine.folder.appending(path: "attachments.jsonl"), looked = ExportEngine.folder.appending(path: "looked.json")
+        let lines = try String(contentsOf: list, encoding: .utf8).split(separator: "\n")
+        try Data((lines.prefix(40).joined(separator: "\n") + "\n").utf8).write(to: list)
+        try FileManager.default.removeItem(at: looked)
+        ExportEngine.testToken = nil
+        engine = ExportEngine()
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: looked.path) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(engine.savedFiles, 40)
+        XCTAssertTrue(engine.photosOwed.isEmpty, "they were looked for")
+        XCTAssertTrue(engine.hasFilesMissing)
+    }
+
+    // MARK: Files made
+
+    func testAFileCancelledAtTheEndWasNeverMade() async throws {
+        _ = addPhotos()
+        await engine.start()
+        try await run()
+        // A video big enough that the finished zip takes a moment to go through for its SHA-256.
+        let video = ExportEngine.attachmentsFolder.appending(path: "2026-01-01 video.mov"), list = ExportEngine.folder.appending(path: "attachments.jsonl")
+        try FileManager.default.createDirectory(at: ExportEngine.attachmentsFolder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: video.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: video)
+        try handle.truncate(atOffset: 300 << 20)
+        try handle.close()
+        try JSONEncoder().encode(SavedAttachment(time: now - 7_200, file: video.lastPathComponent, bytes: 300 << 20)).write(to: list)
+        let log = ExportEngine.folder.appending(path: "log.jsonl")
+        func made() -> Int { ExportLog.entries(log).count { $0.event == ExportLog.Event.fileMade.rawValue } }
+        engine.make(ExportOptions().usual(.package))
+        for _ in 0..<20_000 where (engine.maker.progress ?? 0) < 1 && engine.maker.isBusy { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(engine.maker.progress, 1, "all of it written, and not handed over yet")
+        engine.maker.cancel()
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertNil(engine.package)
+        XCTAssertNil(engine.maker.ready)
+        XCTAssertTrue(engine.madeFiles.isEmpty)
+        XCTAssertEqual(made(), 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: TemporaryFiles.messages.path), [], "and nothing of it is left")
+
+        engine.make(ExportOptions().usual(.package))
+        for _ in 0..<500 where engine.maker.ready == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let file = try XCTUnwrap(engine.maker.ready)
+        XCTAssertEqual(engine.package?.file?.manifest, file.manifest)
+        XCTAssertEqual(file.photos, .init(added: 1, missing: 79))
+        XCTAssertEqual(engine.madeFiles.map(\.exhibit.sha256), [try Exporter.fingerprint(of: file.url)])
+        XCTAssertFalse(engine.hasNumbersOut)
+        for _ in 0..<100 where made() == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(made(), 1)
+        // It can go on the list of exhibits after the bar is gone, and after the app is.
+        engine.maker.dismissReady()
+        var whole = ExportOptions().usual(.csv)
+        whole.numbering = .wholeChat
+        engine.make(whole)
+        for _ in 0..<500 where engine.maker.ready == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(engine.hasNumbersOut)
+        let again = ExportEngine()
+        XCTAssertEqual(again.madeFiles.map(\.format), [.csv, .package])
+        XCTAssertEqual(again.madeFiles.last?.exhibit.manifest, file.manifest)
+    }
+
     func testTwoStretchesSkippedInARowAreOne() {
         var progress = ExportProgress()
         (progress.endMs, progress.topMs, progress.lowMs) = (2e12, 2e12, 2e12)

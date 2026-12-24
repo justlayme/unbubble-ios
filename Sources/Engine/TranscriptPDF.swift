@@ -139,10 +139,14 @@ struct TranscriptPDF {
         // Measured once: a photo that can't be read again later still has its place.
         let isAppendix = document.options.attachments == .appendix
         let box = isAppendix ? shotBox : CGSize(width: Self.pictureBox, height: Self.pictureBox)
-        let pictures = document.options.attachments != .shown && !isAppendix ? [:] : document.record.attachments.mapValues { saved in
-            saved.enumerated().compactMap { place, item -> Picture? in
-                let file = item.url
-                return Self.pictureSize(file, in: box).map { Picture(url: file, size: $0, place: place) }
+        var pictures: [Int: [Picture]] = [:]
+        if document.options.attachments == .shown || isAppendix {
+            for (index, saved) in document.record.attachments {
+                // Every photo is opened for its size, which takes a while with thousands.
+                try Task.checkCancellation()
+                pictures[index] = saved.enumerated().compactMap { place, item -> Picture? in
+                    Self.pictureSize(item.url, in: box).map { Picture(url: item.url, size: $0, place: place) }
+                }
             }
         }
         var rows: [Row] = []

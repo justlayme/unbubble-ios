@@ -50,7 +50,7 @@ final class NotesEngine {
     private(set) var sharesMany: Bool {
         didSet { UserDefaults.standard.set(sharesMany, forKey: "notesSharesMany") }
     }
-    let maker = FileMaker(name: "notes file")
+    let maker = FileMaker(name: "notes file", in: { TemporaryFiles.notes })
     /// The reader's own choice of folders, kept while they look at the other tab. Every
     /// folder unless they choose.
     var someFolders = false

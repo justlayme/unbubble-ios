@@ -8,6 +8,18 @@ struct ExportOptions: Codable, Equatable, Sendable {
         case pdf, csv, bundle, text, html, json
         /// All of them in one zip, with a list to check them by.
         case package
+
+        var title: String {
+            switch self {
+            case .pdf: "PDF"
+            case .csv: "CSV"
+            case .bundle: "CSV with attachments"
+            case .text: "text file"
+            case .html: "web page"
+            case .json: "JSON"
+            case .package: "evidence package"
+            }
+        }
     }
 
     enum Layout: String, Codable, CaseIterable, Sendable {
@@ -165,6 +177,14 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var numbering = Numbering.file
     var people: [PersonField] = []
     var attachments = Attachments.shown
+    /// Whether a photo saved with the export goes into the file, and not only its name.
+    var holdsPhotos: Bool {
+        switch format {
+        case .csv, .text, .json: false
+        case .bundle, .package: attachments != .left
+        case .pdf, .html: attachments == .shown || attachments == .appendix
+        }
+    }
     /// The columns after the first eight. Off, because The Grey Mirror knows Unbubble's
     /// spreadsheet by having exactly those eight.
     var moreColumns = false

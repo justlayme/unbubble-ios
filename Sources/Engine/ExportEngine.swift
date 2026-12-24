@@ -175,6 +175,8 @@ final class ExportEngine {
     }()
     private static var recordsURL: URL { folder.appending(path: "messages.jsonl") }
     private static var savedFilesURL: URL { folder.appending(path: "attachments.jsonl") }
+    private static var lookedURL: URL { folder.appending(path: "looked.json") }
+    private static var madeURL: URL { folder.appending(path: "made.json") }
     @ObservationIgnored private var store = ProgressStore(folder: ExportEngine.folder)
     @ObservationIgnored private let log = ExportLog(url: ExportEngine.folder.appending(path: "log.jsonl"))
     /// How the next file is made. The reader's choices are kept for the next export too, except
@@ -200,9 +202,30 @@ final class ExportEngine {
     /// real exports half of those messages got none; what is only in iCloud is one reason
     /// (review, 2026-12-09: 11 files from a long chat), stickers and app cards another.
     var hasFilesMissing: Bool {
-        guard let pass = progress.files, pass.isDone, savedFiles > 0 else { return false }
-        let missing = attachmentsShown - savedFiles
-        return missing >= 5 && missing * 5 >= attachmentsShown
+        guard progress.files?.isDone ?? true, savedFiles > 0 else { return false }
+        let expected = attachmentsShown - photosOwed.count, missing = expected - savedFiles
+        return missing >= 5 && missing * 5 >= expected
+    }
+    /// When the messages were sent that show a photo or file and that no look has gone back for:
+    /// ones read since the last look, or outside the days it was for. Worked out from the
+    /// messages themselves, so nothing that changes the chat can leave them out of reach.
+    private(set) var photosOwed: [TimeInterval] = []
+    /// The chat shows photos and none of them has been asked for yet.
+    var hasNoPhotosYet: Bool { savedFiles == 0 && attachmentsShown > 0 && filesNote == nil && !(progress.files?.isDone ?? false) }
+    /// The seconds of the messages a look has gone back for. Nil for an export from before
+    /// this was kept: its last look says where it went.
+    @ObservationIgnored private var looked: Set<Int>?
+    /// The files made from this chat, newest first, with what a list of exhibits says about each.
+    private(set) var madeFiles: [Made] = []
+    /// A file is out there with numbers counted through the whole chat, which move when
+    /// messages are added before them.
+    var hasNumbersOut: Bool { madeFiles.contains(where: \.isWholeChat) }
+
+    struct Made: Codable, Sendable, Identifiable {
+        var exhibit: ExhibitList.Entry
+        var format: ExportOptions.Format
+        var isWholeChat: Bool
+        var id: String { exhibit.sha256 }
     }
     var messageCount: Int { progress.labels.values.reduce(0, +) }
     var mine: Int { count(of: .me) }
@@ -251,6 +274,8 @@ final class ExportEngine {
         receiver.start { request in await self.handle(request) }
         receiver.allow(token: progress.token)
         loadFiles()
+        looked = Self.read([Int].self, Self.lookedURL).map(Set.init)
+        madeFiles = Self.read([Made].self, Self.madeURL) ?? []
         run.onExpired = { [weak self] in self?.runStopped() }
         #if DEBUG
         // Drives the receiver with no Shortcut behind it: scripted requests in
@@ -360,6 +385,8 @@ final class ExportEngine {
     /// Stretches no messages came from, and ones whose photos were given up on.
     var missedMessages: Int { progress.missed.count }
     var missedFiles: Int { progress.skipped.count { $0.what == .files } }
+    /// Those of them the reader chose to pass over.
+    var skippedFiles: Int { progress.skipped.count { $0.what == .files && $0.isByChoice } }
 
     /// Goes back for what was passed over and nothing else: the messages first, and their
     /// photos and files when only those are missing.
@@ -369,8 +396,9 @@ final class ExportEngine {
             let parts = progress.skipped.filter { $0.what == .files }
             return await fetchFiles { time in parts.contains { time * 1000 >= $0.from && time * 1000 <= $0.to } }
         }
-        let count = missedMessages
+        let count = missedMessages, pass = progress.files
         guard progress.beginSecondLook(spans: Window.spans, aim: Window.aim) else { return }
+        retire(pass)
         log.add(.init(.secondLook, found: count))
         restarts = 0
         await launch()
@@ -379,8 +407,9 @@ final class ExportEngine {
     /// On past the day the read was asked to stop at.
     func readFurther(to reach: Reach) async {
         guard phase == .finished, !maker.isBusy else { return }
-        let floor = reach.floor()
+        let floor = reach.floor(), pass = progress.files
         guard progress.readFurther(to: floor, spans: Window.spans, aim: Window.aim) else { return }
+        retire(pass)
         log.add(.init(.further, note: floor.map(Self.day.string)))
         historyEdge = nil
         restarts = 0
@@ -393,11 +422,13 @@ final class ExportEngine {
     func deleteFiles() {
         guard phase == .finished, !maker.isBusy, savedFiles > 0 else { return }
         log.add(.init(.filesDeleted, found: savedFiles))
-        for url in [Self.savedFilesURL, Self.attachmentsFolder] { try? FileManager.default.removeItem(at: url) }
+        for url in [Self.savedFilesURL, Self.attachmentsFolder, Self.lookedURL] { try? FileManager.default.removeItem(at: url) }
         (files, savedFiles, filesNote) = ([:], 0, nil)
+        (looked, photosOwed) = ([], [])
         progress.files = nil
         progress.skipped.removeAll { $0.what == .files }
         save()
+        reviewing = Task { await review() }
     }
 
     // MARK: Whose messages
@@ -447,7 +478,7 @@ final class ExportEngine {
     /// On from where the reader stopped it, or over the top again for a name they added.
     func keepReading() async {
         if progress.againMs != nil, progress.isWhole { return await readAgain() }
-        progress.files = nil
+        retire(progress.files)
         progress.finished = false
         progress.isCut = false
         progress.isOut = false
@@ -462,7 +493,7 @@ final class ExportEngine {
     /// Back to the newest message, down to where the last read got, with every name known now.
     private func readAgain() async {
         guard let down = progress.againMs else { return }
-        progress.files = nil
+        retire(progress.files)
         progress.finished = false
         progress.isCut = false
         goOver(down)
@@ -514,21 +545,31 @@ final class ExportEngine {
         let phone = progress.isWhole ? progress.phone : [:], days = progress.days, url = Self.recordsURL, export = export
         let floor = progress.floorMs.map { Date(timeIntervalSince1970: $0 / 1000) }
         try? stream?.synchronize()
+        let looked = looked, saved = Set(files.keys), pass = progress.files, passedOver = progress.skipped.filter { $0.what == .files }
         let found = await Task.detached(priority: .userInitiated) {
-            var shown = 0
+            var shown = 0, owed: [TimeInterval] = [], seen: Set<Int> = []
             var reader = OneSided.Quotes.Reader()
             var kinds = ExportProgress.Kinds()
             try? MessageFile.forEach(in: url) { message in
                 kinds.add(message, readAt: readAt)
                 guard !message.isPending(readAt: readAt) else { return }
                 shown += message.attachmentsShown
+                if message.showsAttachment {
+                    let second = Int(message.time), isSeen = looked?.contains(second) ?? pass?.hasLooked(at: message.time) ?? false
+                    if looked == nil, isSeen { seen.insert(second) }
+                    if !isSeen, !saved.contains(second), !passedOver.contains(where: { $0.from <= message.time * 1000 && message.time * 1000 <= $0.to }) { owed.append(message.time) }
+                }
                 reader.add(message, sides.side(of: message.label))
             }
-            return (edge: PhoneHistory.edge(phone, chat: days, floor: floor), shown: shown, quotes: reader.quotes, kinds: kinds)
+            return (edge: PhoneHistory.edge(phone, chat: days, floor: floor), shown: shown, quotes: reader.quotes, kinds: kinds,
+                    owed: owed.sorted(by: >), seen: seen)
         }.value
         guard phase == .finished, export == self.export else { return }
         historyEdge = found.edge
         attachmentsShown = found.shown
+        // What a look that was stopped has still to do is on its own button.
+        photosOwed = pass.map { pass in pass.isDone ? found.owed : found.owed.filter { !pass.plans(at: $0) } } ?? found.owed
+        if self.looked == nil { remember(found.seen) }
         let isSettled = progress.settle(found.kinds)
         if progress.quotes != found.quotes || isSettled {
             progress.quotes = found.quotes
@@ -541,6 +582,45 @@ final class ExportEngine {
     /// without them.
     func fetchFiles(within dates: ClosedRange<TimeInterval>? = nil) async {
         await fetchFiles(dates.map { dates -> @Sendable (TimeInterval) -> Bool in { dates.contains($0) } })
+    }
+
+    /// The photos and files of the days the reader picked, or of all of them.
+    func fetchChosenFiles() async {
+        let days = someDates ? ExportRecord.days(from: fromDate, to: toDate) : nil
+        await fetchFiles(within: days.map { $0.lowerBound...$0.upperBound })
+    }
+
+    /// Goes back for the photos and files no look has gone back for, and nothing else.
+    func fetchOwedFiles() async {
+        let owed = Set(photosOwed)
+        guard !owed.isEmpty else { return }
+        await fetchFiles { owed.contains($0) }
+    }
+
+    /// A look that is over, or that the read is about to go past. What it never got to is owed again.
+    private func retire(_ pass: FilePass?) {
+        progress.files = nil
+        guard let pass else { return }
+        if looked == nil {
+            // The last look of an export from before this was kept: its files say where it went.
+            remember(Set(files.keys))
+        } else if let left = looked?.filter({ pass.plans(at: TimeInterval($0)) }), !left.isEmpty {
+            remember(looked!.subtracting(left))
+        }
+    }
+
+    private func remember(_ seconds: Set<Int>) {
+        looked = seconds
+        Self.write(seconds.sorted(), Self.lookedURL)
+    }
+
+    private static func read<T: Decodable>(_ type: T.Type, _ url: URL) -> T? {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    private static func write(_ value: some Encodable, _ url: URL) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
     private func fetchFiles(_ isWanted: (@Sendable (TimeInterval) -> Bool)?) async {
@@ -585,6 +665,8 @@ final class ExportEngine {
     private func planFiles(_ times: [TimeInterval]) {
         var pass = FilePass.plan(times: times)
         pass.names = progress.also
+        retire(progress.files)
+        remember((looked ?? Set(files.keys)).union(times.map { Int($0) }))
         progress.files = pass
         // Looked for again, so no longer left out.
         progress.skipped.removeAll { skip in skip.what == .files && pass.windows.contains { $0.from < skip.to && skip.from < $0.to } }
@@ -767,7 +849,7 @@ final class ExportEngine {
         run.finish()
         try? stream?.close()
         stream = nil
-        for url in [Self.recordsURL, Self.savedFilesURL, Self.attachmentsFolder] {
+        for url in [Self.recordsURL, Self.savedFilesURL, Self.attachmentsFolder, Self.lookedURL, Self.madeURL] {
             try? FileManager.default.removeItem(at: url)
         }
         store.clear()
@@ -790,6 +872,7 @@ final class ExportEngine {
         lookalikes = []
         historyEdge = nil
         attachmentsShown = 0
+        (looked, photosOwed, madeFiles) = ([], [], [])
         keepsGoing = false
         files = [:]
         savedFiles = 0
@@ -1565,7 +1648,7 @@ final class ExportEngine {
     func deleteMadeFiles() {
         guard !maker.isBusy else { return }
         maker.cancel()
-        TemporaryFiles.empty(TemporaryFiles.messages)
+        for folder in [TemporaryFiles.messages, TemporaryFiles.checking, TemporaryFiles.handedOver] { TemporaryFiles.empty(folder) }
     }
 
     /// What a file is made from. Cheap, and on the main actor: the reading itself is
@@ -1611,20 +1694,42 @@ final class ExportEngine {
         return await Task.detached(priority: .userInitiated) { (Exporter.copied(document), document.count) }.value
     }
 
-    /// Makes one file and writes down that it was made.
+    /// Makes a file and hands it over. A package opens its result, where its number is. It is
+    /// written down as made once it is there to be handed over, and not before.
+    func make(_ options: ExportOptions, for handOff: FileMaker.HandOff? = nil) {
+        let export = export
+        maker.make(options.format.title, for: handOff ?? (options.format == .package ? .show : .share), commit: { [weak self] in self?.wrote($0, of: export) }) {
+            report in try await self.file(options, progress: report)
+        }
+    }
+
+    /// Makes one file, with what the log and the list of exhibits are to say about it.
     nonisolated func file(_ options: ExportOptions, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
-        let export = await export
         let document = try await document(options)
         var file = try Exporter.file(document, progress: progress)
         let url = file.url, sum = try Exporter.fingerprint(of: url), isEmpty = document.count == 0, options = document.options
+        file.photos = Self.photos(document, file: file)
+        file.isWholeChat = options.numbering == .wholeChat
         file.exhibit = Self.exhibit(document, file: file, sha256: sum)
         file.facts = Declaration.facts(document, file: file, sha256: sum)
-        let made = ExportLog.MadeFile(
+        file.made = ExportLog.MadeFile(
             format: options.format.rawValue, bytes: (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0,
-            sha256: sum, manifest: file.manifest, messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
+            sha256: sum, manifest: file.manifest, list: file.list, messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
             last: isEmpty ? nil : document[document.count - 1].wholeNumber, days: options.days, options: options.forAnyChat)
-        await wrote(made, of: export)
         return file
+    }
+
+    /// How many photos and files went into a file that holds them, and how many of those its
+    /// messages show did not.
+    nonisolated private static func photos(_ document: ExportDocument, file: ExportFile) -> ExportFile.Photos? {
+        guard document.options.holdsPhotos else { return nil }
+        let saved = document.record.attachments.values.joined(), kept = saved.count { FileManager.default.isReadableFile(atPath: $0.url.path) }
+        // A message can show one photo and bring two, so it is counted message by message.
+        let missing = (0..<document.count).reduce(0) { sum, index in
+            let item = document[index]
+            return sum + max(0, item.message.attachmentsShown - (document.record.attachments[index]?.count ?? 0))
+        }
+        return .init(added: kept, missing: missing + saved.count - kept)
     }
 
     /// What the list of exhibits would say about a file.
@@ -1633,7 +1738,7 @@ final class ExportEngine {
         let options = document.options
         return .init(label: ExhibitList.plain(options.exhibit), conversation: document.record.chat, first: document.span?.first, last: document.span?.last,
                      timeZone: document.zone.identifier, messages: document.count, firstNumber: document[0].number, lastNumber: document[document.count - 1].number,
-                     pages: file.pages, bates: file.pages == nil ? nil : options.bates, file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest,
+                     pages: file.pages, bates: file.pages == nil ? nil : options.bates, file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest, list: file.list,
                      madeAt: Date().timeIntervalSince1970, caseName: options.caseName, caseNumber: options.caseNumber, preparedBy: options.exporter)
     }
 
@@ -1645,11 +1750,15 @@ final class ExportEngine {
     }
 
     /// Nothing is added to the log of an export that was deleted meanwhile.
-    private func wrote(_ file: ExportLog.MadeFile, of export: UUID) {
-        guard export == self.export else { return }
+    private func wrote(_ made: ExportFile, of export: UUID) {
+        guard export == self.export, let file = made.made else { return }
         let entry = ExportLog.Entry(.fileMade, versions: ExportLog.versions(shortcut: nil), file: file)
         log.add(entry)
         if file.manifest != nil { package = entry }
+        guard let exhibit = made.exhibit, let format = ExportOptions.Format(rawValue: file.format) else { return }
+        // The same bytes made again are the same file.
+        madeFiles = [Made(exhibit: exhibit, format: format, isWholeChat: made.isWholeChat)] + madeFiles.filter { $0.id != exhibit.sha256 }.prefix(199)
+        Self.write(madeFiles, Self.madeURL)
     }
 
     // MARK: People

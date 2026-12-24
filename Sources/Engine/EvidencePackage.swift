@@ -7,7 +7,7 @@ import Foundation
 /// than a short one.
 extension Exporter {
     enum PackageName {
-        static let list = "manifest.sha256", details = "manifest.json", readMe = "Read me first.txt", attachments = "attachments/"
+        static let list = "manifest.sha256", olderList = "Manifest.txt", details = "manifest.json", readMe = "Read me first.txt", attachments = "attachments/"
     }
 
     /// `manifest.json`: the list again, with what each file is and where it came from.
@@ -40,7 +40,7 @@ extension Exporter {
     static func package(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> ExportFile {
         guard document.count > 0 else { throw Failure.nothing }
         let options = document.options, name = base(document), url = destination(name + " - package", "zip")
-        let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = workFolder()
         defer { try? FileManager.default.removeItem(at: work) }
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -101,7 +101,7 @@ extension Exporter {
             try zip.finish()
             protect(url)
             progress(1)
-            return ExportFile(url: url, manifest: manifest, pages: made.pages)
+            return ExportFile(url: url, manifest: manifest, list: PackageName.list, pages: made.pages)
         } catch {
             // Half a package would look like a whole one with files missing.
             try? FileManager.default.removeItem(at: url)

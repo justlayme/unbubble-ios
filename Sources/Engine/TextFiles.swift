@@ -266,7 +266,7 @@ extension Exporter {
                 return picture(file).map { Data("data:image/jpeg;base64,".utf8) + $0.base64EncodedData() }
             }
         }
-        let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = workFolder()
         defer { try? FileManager.default.removeItem(at: work) }
         let folder = work.appending(path: name, directoryHint: .isDirectory), beside = folder.appending(path: "photos", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: beside, withIntermediateDirectories: true)

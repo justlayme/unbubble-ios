@@ -41,6 +41,8 @@ final class ExportLog {
         var sha256: String
         /// For a package, the SHA-256 of its list of files: the number to write down.
         var manifest: String?
+        /// What that list is called. Nil in a log from before there were two kinds.
+        var list: String?
         var messages: Int
         /// The numbers of its first and last message in the whole chat.
         var first: Int?
@@ -184,7 +186,7 @@ final class ExportLog {
                 let file = entry.file
                 what = "Made a file (\(file?.format ?? ""))" + (entry.versions.map { " with Unbubble \($0.app) (\($0.build))" } ?? "") + ": \(file?.messages ?? 0) messages"
                     + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")"
-                    + (file?.manifest.map { ". SHA-256 of its \(Exporter.PackageName.list) \($0)" } ?? "")
+                    + (file?.manifest.map { ". SHA-256 of its \(file?.list ?? Exporter.PackageName.list) \($0)" } ?? "")
             case .detailAdded: what = "The person exporting added a contact detail: \(note)"
             case .detailRemoved: what = "The person exporting took off a contact detail they had added: \(note)"
             case .filesDeleted: what = "Deleted the \(entry.found ?? 0) photos and files that were saved with this chat"

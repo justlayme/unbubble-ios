@@ -23,7 +23,7 @@ enum NotesExporter {
 
     /// One row per note, in folder order.
     static func csv(_ record: NotesRecord) throws -> URL {
-        let url = Exporter.destination(base(record), "csv", in: TemporaryFiles.notes)
+        let url = Exporter.destination(base(record), "csv", in: folder)
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try spreadsheet(record) { try handle.write(contentsOf: $0) }
@@ -122,12 +122,15 @@ enum NotesExporter {
         }
     }
 
+    /// Where the files go: the job's own folder, when one is making them.
+    private static var folder: URL { Exporter.place ?? TemporaryFiles.notes }
+
     /// A .zip of Markdown files in their folders, each dated as its note was made and
     /// last changed.
-    static func markdown(_ record: NotesRecord) throws -> URL {
+    static func markdown(_ record: NotesRecord, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> URL {
         let name = base(record)
         let fileManager = FileManager.default
-        let work = TemporaryFiles.notes.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let work = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? fileManager.removeItem(at: work) }
         let root = work.appending(path: name, directoryHint: .isDirectory)
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -149,8 +152,9 @@ enum NotesExporter {
                 dates[.modificationDate] = Date(timeIntervalSince1970: note.modified ?? note.created)
                 try? fileManager.setAttributes(dates, ofItemAtPath: target.path)
             }
+            if index % 100 == 0 { progress(0.5 * Double(index) / Double(max(record.notes.count, 1))) }
         }
-        return try Exporter.zipped(root, to: Exporter.destination(name, "zip", in: TemporaryFiles.notes))
+        return try Exporter.zipped(root, to: Exporter.destination(name, "zip", in: folder)) { progress(0.5 + 0.5 * $0) }
     }
 
     // MARK: PDF
@@ -172,7 +176,7 @@ enum NotesExporter {
 
     static func pdf(_ record: NotesRecord, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         let page = Exporter.page, margin = Exporter.margin
-        let url = Exporter.destination(base(record), "pdf", in: TemporaryFiles.notes)
+        let url = Exporter.destination(base(record), "pdf", in: folder)
         let width = page.width - margin * 2
         var reported = -1.0
         func report(_ value: Double) {

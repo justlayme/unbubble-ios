@@ -1,12 +1,5 @@
 import SwiftUI
 
-extension ExportEngine {
-    /// Makes a file and hands it over. A package opens its result, where its number is.
-    func make(_ options: ExportOptions, for handOff: FileMaker.HandOff? = nil) {
-        maker.make(options.format.title, for: handOff ?? (options.format == .package ? .show : .share)) { report in try await self.file(options, progress: report) }
-    }
-}
-
 /// A file made another way than the usual one: what it will look like, and every choice there
 /// is about it. The choices are kept for the next time.
 struct ExportView: View {
@@ -90,7 +83,7 @@ struct ExportView: View {
         if isForPrinter { (options.format, options.manifest, options.pagesPerVolume) = (.pdf, false, nil) }
         // It is made under the screen that opened this one, where it can be waited for and
         // cancelled while the rest of the app goes on.
-        pages.order = (options, isForPrinter ? .print : nil)
+        pages.order = .make(options, isForPrinter ? .print : nil)
         dismiss()
     }
 
@@ -122,6 +115,20 @@ struct ExportView: View {
                 ChoiceRow(title: "File", values: formats.map { ($0, $0.title.prefix(1).uppercased() + $0.title.dropFirst()) }, value: $engine.options.format)
                 DatesChoice().padding(.vertical, 10)
                 Seam()
+            }
+            if engine.options.holdsPhotos, engine.hasNoPhotosYet {
+                OfferCard(accent: .orange) {
+                    Text("About \(engine.attachmentsShown.formatted()) photos and files haven't been added.").font(.headline).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Note("The \(name) will only say where they were. Unbubble can go back through this chat for them first, then you come back here.")
+                    NumbersMoveNote()
+                    SecondaryButton(title: "Add them first", tint: .orange) {
+                        pages.order = .fetchPhotos
+                        dismiss()
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("photos-not-added")
             }
             if isPaged || isWeb {
                 section(.look, "How it looks", lookNow) { look }
@@ -443,20 +450,6 @@ extension ExportOptions.Preset {
         case .court: "PDF with the case on every page, who is who, and how to check it"
         case .spreadsheet: "CSV with every column there is"
         case .everything: "One zip with every kind of file"
-        }
-    }
-}
-
-extension ExportOptions.Format {
-    var title: String {
-        switch self {
-        case .pdf: "PDF"
-        case .csv: "CSV"
-        case .bundle: "CSV with attachments"
-        case .text: "text file"
-        case .html: "web page"
-        case .json: "JSON"
-        case .package: "evidence package"
         }
     }
 }

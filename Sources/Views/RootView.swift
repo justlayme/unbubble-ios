@@ -38,6 +38,12 @@ struct RootView: View {
             Theme.ground.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    if let maker, !FileBar.isPinned(textSize) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            FileBar(maker: maker)
+                            Seam()
+                        }
+                    }
                     if showsPicker {
                         SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue }))
                     }
@@ -73,10 +79,19 @@ struct RootView: View {
         .shares(engine.maker)
         .shares(notes.maker)
         .sheet(item: $pages.page, onDismiss: {
-            guard let order = pages.order else { return }
+            let order = pages.order
             pages.order = nil
-            engine.make(order.options, for: order.handOff)
+            switch order {
+            case .make(let options, let handOff): engine.make(options, for: handOff)
+            case .fetchPhotos: Task { await engine.fetchChosenFiles() }
+            // What was finished while the page was up.
+            case nil: pages.showFinished(engine.maker)
+            }
         }) { PageView(page: $0) }
+        // Where the bar is on the page, that is at its top.
+        .onChange(of: maker?.isBusy) { _, _ in
+            if maker != nil, !FileBar.isPinned(textSize) { scroll.scrollTo(edge: .top) }
+        }
         // A new screen (home, reading, finished) starts at its top, wherever the last one was
         // scrolled to: deleting an export at the foot of the page left the first screen halfway
         // down. VoiceOver's focus moves there too, and a line that appears in orange is read out.
@@ -102,10 +117,10 @@ struct RootView: View {
     }
 
     /// What stays at the foot of the screen: a file being made, or the way to start. At the
-    /// accessibility text sizes the start is on the page instead: it would cover it.
+    /// accessibility text sizes both are on the page instead: they would cover it.
     @ViewBuilder private var bar: some View {
         if let maker {
-            pinned { FileBar(maker: maker) }
+            if FileBar.isPinned(textSize) { pinned { FileBar(maker: maker) } }
         } else if textSize.pinsStart {
             switch source {
             case .messages where engine.phase == .idle && canExportOnThisIOS:
@@ -384,8 +399,9 @@ private struct ReadingView: View {
 private struct FinishedView: View {
     @Environment(ExportEngine.self) private var engine
     @Environment(Pages.self) private var pages
-    /// The PDF was asked for before the chat's photos were.
+    /// A file that would show the chat's photos was asked for before they were.
     @State private var asksAboutPhotos = false
+    @State private var asked = ExportOptions.Format.pdf
     @State private var asksWhichText = false
     /// What Copy did, under the list it is in.
     @State private var copied: String?
@@ -422,14 +438,14 @@ private struct FinishedView: View {
                 Seam()
                 OptionRow(glyph: .page, title: "PDF", detail: "A printable record: dates, times, senders, numbered messages and pages, and a fingerprint anyone can check."
                           + (savedFiles == 0 && engine.attachmentsShown > 0 ? " Its photos come with it once you add them below." : "")) {
-                    if savedFiles == 0, engine.attachmentsShown > 0, engine.filesNote == nil { asksAboutPhotos = true } else { export(.pdf) }
+                    withPhotos(.pdf)
                 }
                 .confirmationDialog("Add the photos first?", isPresented: $asksAboutPhotos, titleVisibility: .visible) {
                     Button("Add photos and files first") { fetchFiles() }
-                    Button("Make the PDF without them") { export(.pdf) }
+                    Button("Make the \(asked.title) without them") { export(asked) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("This chat shows about \(engine.attachmentsShown.formatted()) photos and files. Unbubble can go back for them now, and the PDF then shows the photos in place.")
+                    Text("This chat shows about \(engine.attachmentsShown.formatted()) photos and files. Unbubble can go back for them now, and the \(asked.title) then \(asked == .package ? "holds them, with the photos shown in its PDF" : "shows the photos in place").")
                 }
                 Seam()
                 OptionRow(glyph: .page, title: "Text, web page or JSON",
@@ -437,7 +453,7 @@ private struct FinishedView: View {
                 .confirmationDialog("Text, web page or JSON", isPresented: $asksWhichText, titleVisibility: .visible) {
                     Button("Copy as text") { copyText() }
                     Button("Plain text file") { export(.text) }
-                    Button("Web page") { export(.html) }
+                    Button("Web page") { withPhotos(.html) }
                     Button("JSON") { export(.json) }
                     Button("Cancel", role: .cancel) {}
                 }
@@ -453,7 +469,7 @@ private struct FinishedView: View {
                     Seam()
                 }
                 OptionRow(glyph: .folder, title: "Evidence package",
-                          detail: "One .zip with the PDF, the spreadsheet, JSON\(savedFiles > 0 ? ", the photos and files" : ""), a log of how it was made, and a list to check that nothing in it has changed.") { export(.package) }
+                          detail: "One .zip with the PDF, the spreadsheet, JSON\(savedFiles > 0 ? ", the photos and files" : ""), a log of how it was made, and a list to check that nothing in it has changed.") { withPhotos(.package) }
                 Seam()
                 OptionRow(glyph: .page, title: "See it first, and choose more",
                           detail: "A preview of the pages, with ready-made choices for court or a spreadsheet: case details, page labels, time zone, text size, black and white. Print or copy from there too.") {
@@ -467,17 +483,16 @@ private struct FinishedView: View {
             if Declaration.isOn, let ready = engine.maker.ready, ready.facts != nil { DeclarationButton(file: ready) }
             if let copied { Note(copied) }
             if let line = engine.filesNote { Note(line) }
+            if engine.hasNoPhotosYet { NumbersMoveNote() }
             if engine.hasFilesMissing {
-                Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - savedFiles).formatted()) more are marked in the messages: not looked for yet, no longer on this \(deviceName), or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
+                Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - engine.photosOwed.count - savedFiles).formatted()) more are marked in the messages: no longer on this \(deviceName), or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
             }
             if let pass {
-                if pass.skipped > 0 {
-                    Note(pass.skipped == 1 ? "1 photo or file could not be copied: \(deviceName) stopped on it each time."
-                         : "\(pass.skipped.formatted()) photos or files could not be copied: \(deviceName) stopped on them each time.")
-                }
-                if pass.stoppedEarly || engine.hasFilesMissing || pass.skipped > 0 {
-                    QuietButton(title: pass.stoppedEarly ? "Get the rest of the files" : "Look for photos and files again") { fetchFiles() }
-                }
+                if pass.stoppedEarly { QuietButton(title: "Get the rest of the files") { fetchFiles() } }
+            }
+            if savedFiles > 0, !(pass?.stoppedEarly ?? false) {
+                if !engine.photosOwed.isEmpty { OwedPhotosCard() }
+                else if engine.hasFilesMissing { QuietButton(title: "Look for photos and files again") { fetchFiles() } }
             }
             greyMirror
             textimony
@@ -620,9 +635,15 @@ private struct FinishedView: View {
         return start + " Change that, or add a number or email."
     }
 
+    /// Asks about the photos first, when the file would show them and none are here yet.
+    private func withPhotos(_ format: ExportOptions.Format) {
+        guard engine.hasNoPhotosYet else { return export(format) }
+        asked = format
+        asksAboutPhotos = true
+    }
+
     private func fetchFiles() {
-        let days = engine.someDates ? ExportRecord.days(from: engine.fromDate, to: engine.toDate) : nil
-        Task { await engine.fetchFiles(within: days.map { $0.lowerBound...$0.upperBound }) }
+        Task { await engine.fetchChosenFiles() }
     }
 
     /// One tap makes the usual file, whatever was last chosen on the export screen: only the

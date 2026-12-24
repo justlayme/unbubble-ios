@@ -161,6 +161,13 @@ struct StartBar: View {
 struct FileBar: View {
     let maker: FileMaker
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(ExportEngine.self) private var engine
+    /// What became of adding the file to the exhibit list.
+    @State private var listed: String?
+
+    /// Whether the bar stays at the foot of the screen. At the largest text it can be taller than
+    /// the phone, so there it is the first thing on the page and scrolls with it.
+    static func isPinned(_ textSize: DynamicTypeSize) -> Bool { !textSize.isAccessibilitySize }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -186,11 +193,12 @@ struct FileBar: View {
                 QuietButton(title: "OK") { maker.dismissFailure() }
             } else if let ready = maker.ready {
                 Text("Your \(maker.title) is ready").font(.subheadline.weight(.semibold))
+                    .onAppear { AccessibilityNotification.Announcement("Your \(maker.title) is ready").post() }
                 Text("Save it to Files to keep it: \(ready.url.lastPathComponent)")
                     .font(.footnote).foregroundStyle(Theme.soft)
                     .fixedSize(horizontal: false, vertical: true)
                 if ready.bytes > ExportFile.mostForEmail {
-                    Text("It is \(StorageUse.words(ready.bytes)). Many mail services turn away files over 20 MB, so AirDrop or a shared folder suits it better.")
+                    Text("At \(StorageUse.words(ready.bytes)), it is too big for many mail services.")
                         .font(.footnote).fixedSize(horizontal: false, vertical: true)
                 }
                 PrimaryButton(title: "Save to Files") { maker.save() }
@@ -198,16 +206,30 @@ struct FileBar: View {
                 HStack {
                     QuietButton(title: "Share") { maker.share() }
                         .accessibilityIdentifier("share-again")
-                    // At the largest text a third button would leave none of them room. The share
-                    // sheet prints too, and the number is on the finished screen.
-                    if textSize.isAccessibilitySize { EmptyView() }
-                    // A package has a page of its own, with its number.
-                    else if ready.manifest != nil { QuietButton(title: "Number") { maker.show() } }
-                    else if ready.isPDF { QuietButton(title: "Print") { maker.printReady() } }
+                    // At the largest text a third button would leave none of them room, so it
+                    // has a line of its own.
+                    if !textSize.isAccessibilitySize { third(ready) }
                     QuietButton(title: "Done") { maker.dismissReady() }
                 }
+                if textSize.isAccessibilitySize { third(ready) }
+                // For somebody who is putting files together. Everybody else has fewer buttons.
+                if let exhibit = ready.exhibit, !engine.exhibits.holds(exhibit), !engine.exhibits.entries.isEmpty || !(exhibit.label + exhibit.caseName + exhibit.caseNumber).isEmpty {
+                    Button {
+                        listed = engine.exhibits.take(exhibit)
+                        AccessibilityNotification.Announcement(listed ?? "").post()
+                    } label: { FootnoteLabel(text: "Add it to the exhibit list") }
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
+                }
+                if let listed { Text(listed).font(.footnote).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
         }
+        .onChange(of: maker.ready) { _, _ in listed = nil }
+    }
+
+    /// A zip with a list has a page of its own, with its number. A PDF can go to a printer.
+    @ViewBuilder private func third(_ ready: ExportFile) -> some View {
+        if ready.manifest != nil { QuietButton(title: "Number") { maker.show() } }
+        else if ready.isPDF { QuietButton(title: "Print") { maker.printReady() } }
     }
 }
 
@@ -264,11 +286,7 @@ private struct Sharing: ViewModifier {
             }
             .ignoresSafeArea()
         }
-        .onChange(of: maker.showing) { _, file in
-            guard let file else { return }
-            maker.showing = nil
-            pages.page = .package(file)
-        }
+        .onChange(of: maker.showing) { _, _ in pages.showFinished(maker) }
         .onChange(of: maker.printing) { _, item in
             guard let item else { return }
             maker.printing = nil

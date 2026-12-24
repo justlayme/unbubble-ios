@@ -24,18 +24,19 @@ struct PackageCard: View {
     let made: ExportLog.Entry
 
     var body: some View {
-        if let sum = made.file?.manifest {
+        if let file = made.file, let sum = file.manifest {
+            let isPackage = file.format == ExportOptions.Format.package.rawValue
             OfferCard {
                 SmallLabel(text: "Write this number down", color: Theme.signal).accessibilityAddTraits(.isHeader)
                 SumText(sum: sum)
-                Note("It belongs to the package you made on \(Date(timeIntervalSince1970: made.at).formatted(date: .abbreviated, time: .shortened)). Keep it apart from the package, on paper or in an email to yourself. Anyone who has both can tell whether the package was changed.")
+                Note("It belongs to the \(isPackage ? "package" : "zip with a list of files") you made on \(Date(timeIntervalSince1970: made.at).formatted(date: .abbreviated, time: .shortened)). Keep it apart from that file, on paper or in an email to yourself. Anyone who has both can tell whether the file was changed.")
                 CopyButton(title: "Copy the number", text: sum)
             }
         }
     }
 }
 
-/// A package the moment it is made: what is in it, the number to write down, and how
+/// A package the moment it is made, or a PDF zipped with a list of files: what is in it, the number to write down, and how
 /// whoever gets it can check it.
 struct PackageResult: View {
     @Environment(ExportEngine.self) private var engine
@@ -43,35 +44,40 @@ struct PackageResult: View {
     @State private var shares: ExportFile?
     @State private var saves: ExportFile?
     @State private var listed: String?
+    private var what: String { file.isPackage ? "package" : "zip" }
     @Environment(\.requestReview) private var requestReview
 
     var body: some View {
-        SheetPage(title: "Evidence package") {
+        SheetPage(title: file.isPackage ? "Evidence package" : "PDF with a list") {
             VStack(alignment: .leading, spacing: 8) {
                 SmallLabel(text: "Ready", color: Theme.signal)
-                Text("Your evidence package is ready").pageHeading().accessibilityIdentifier("package-ready")
+                Text(file.isPackage ? "Your evidence package is ready" : "Your zip is ready").pageHeading().accessibilityIdentifier("package-ready")
                 Note(file.url.lastPathComponent)
             }
             Figures(items: [("Messages", (file.exhibit?.messages ?? 0).formatted()), ("PDF pages", (file.pages ?? 0).formatted()), ("Size", StorageUse.words(file.bytes))])
+            photos
             if let sum = file.manifest {
                 OfferCard {
                     SmallLabel(text: "Write this number down", color: Theme.signal).accessibilityAddTraits(.isHeader)
                     SumText(sum: sum)
-                    Note("It is the SHA-256 of the list inside the package. Keep it apart from the package, on paper or in an email to yourself. It stays on the finished screen too.")
+                    Note("It is the SHA-256 of \(file.list ?? "the list") inside the \(what). Keep it apart from the \(what), on paper or in an email to yourself. It stays on the finished screen too.")
                     CopyButton(title: "Copy the number", text: sum)
                 }
             }
             PrimaryButton(title: "Save to Files") { saves = file }
-            SecondaryButton(title: "Share the package") { shares = file }
-            if let entry = file.exhibit, !engine.exhibits.entries.contains(where: { $0.sha256 == entry.sha256 }) {
-                QuietButton(title: "Add it to the exhibit list") { add(entry) }
+            SecondaryButton(title: "Share the \(what)") { shares = file }
+            if let entry = file.exhibit, !engine.exhibits.holds(entry) {
+                QuietButton(title: "Add it to the exhibit list") {
+                    listed = engine.exhibits.take(entry)
+                    AccessibilityNotification.Announcement(listed ?? "").post()
+                }
             }
             if let listed { Note(listed) }
             VStack(alignment: .leading, spacing: 8) {
                 SmallLabel(text: "What the number is for").accessibilityAddTraits(.isHeader)
-                Note("If one letter in one file of the package changes, the check says which file. If the list itself is changed too, its number is no longer the one you wrote down.")
-                Note("It shows that the files are as they were when the package was made. It does not prove what was on a phone, or who made it. Every court has its own rules: ask a lawyer what yours wants.")
-                Note("To check it, open the package with Unbubble on any iPhone or iPad and tap Check an export. The file called Read me first says how to check it on a computer without Unbubble.")
+                Note("If one letter in one file of the \(what) changes, the check says which file. If the list itself is changed too, its number is no longer the one you wrote down.")
+                Note("It shows that the files are as they were when the \(what) was made. It does not prove what was on a phone, or who made it. Every court has its own rules: ask a lawyer what yours wants.")
+                Note("To check it, open the \(what) with Unbubble on any iPhone or iPad and tap Check an export. \(file.isPackage ? "The file called Read me first says how to check it on a computer without Unbubble." : "On a Mac, shasum -a 256 -c Manifest.txt does the same in Terminal, in the unzipped folder.")")
             }
         }
         .sheet(item: $shares) { ShareSheet(url: $0.url, completed: done) }
@@ -80,15 +86,23 @@ struct PackageResult: View {
 
     private func done() { ReviewAsk.once("ub.shareReviewVersion", after: 1) { requestReview() } }
 
-    private func add(_ entry: ExhibitList.Entry) {
-        var entry = entry
-        let isTaken = engine.exhibits.entries.contains { $0.label.lowercased() == entry.label.lowercased() }
-        if entry.label.isEmpty || isTaken { entry.label = engine.exhibits.nextLabel }
-        do {
-            try engine.exhibits.add(entry)
-            listed = "Added as Exhibit \(entry.label)."
-        } catch { listed = error.localizedDescription }
-        AccessibilityNotification.Announcement(listed ?? "").post()
+    /// A photo that is missing matters most in the file that goes to a lawyer, so it is said here.
+    @ViewBuilder private var photos: some View {
+        if let photos = file.photos, photos.added + photos.missing > 0 {
+            let count = { (n: Int) in n == 1 ? "1 photo or file" : "\(n.formatted()) photos and files" }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(photos.added == 0 ? "No photos or files are in it." : count(photos.added) + (photos.added == 1 ? " is in it." : " are in it."))
+                    .font(.subheadline.weight(.semibold))
+                if photos.missing > 0 {
+                    Text("About \(count(photos.missing)) that the messages show \(photos.missing == 1 ? "is" : "are") not in it. "
+                         + (photos.added == 0 && engine.hasNoPhotosYet ? "They haven't been added to this export: add them on the finished screen, then make it again." : "They weren't looked for, are no longer on this \(deviceName), or weren't handed over."))
+                        .font(.subheadline).foregroundStyle(.orange)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("package-photos")
+        }
     }
 }
 
@@ -141,7 +155,7 @@ struct CheckView: View {
         .onDisappear {
             work?.cancel()
             // Another app may hand over a copy rather than the file itself. It is not kept.
-            TemporaryFiles.empty(TemporaryFiles.handedOver)
+            if let opened { TemporaryFiles.release(opened) }
         }
     }
 
