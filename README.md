@@ -34,6 +34,16 @@ Every PDF also has an outline by month, and its web and email addresses can be t
 
 `ExportLog` writes down how an export was made, beside it and on the phone only: versions, each stretch read, what was asked for again or passed over, names joined, and files made with their SHA-256. It has names in it and no message text. An export begun before 1.4 says that its log starts later.
 
+### The evidence package and its check
+
+`Exporter.package` writes one zip: the PDF, the CSV, JSON, a column guide, the attachments, the export log, a page on what is there and how to check it, `manifest.json` (what each file is) and, last, `manifest.sha256`, which lists every other file as `sha256sum -c` and `shasum -a 256 -c` read it. `ZipFile` writes and reads zips a piece at a time, with sizes past 4 GB, and works out each SHA-256 from the bytes as they go in, so a package takes no more memory than its largest page. The app shows the SHA-256 of `manifest.sha256` itself, to be written down apart from the package: whoever changes a file can make a new list to go with it, but not one with the old number.
+
+**Check an export** (`PackageCheck`) reads a zip, its folder, or single files, offline, and says which match, changed, are missing, were renamed, or were added. A list speaks only for what is under it; a name that is there twice, a zip that contradicts itself, bytes no list speaks for and links are all reported and never pass as a match. It can only compare files with the list they came with. It says so, and asks for the number that was written down.
+
+`Declaration` drafts a statement about an export, for the person who made it or, in the United States, for a qualified person under Rules 902(13) and 902(14), with blanks for what only they know. It is switched off (`Declaration.isReviewed`) until a lawyer has read the words, and the app shows no sign of it.
+
+Three parts have no screen yet: `PersonEntry` adds a typed number or email to a person, `ContactPicker` takes one from Apple's own picker, which needs no access to Contacts, and each keeps where it came from; `ExhibitList` keeps a list of several exports and writes it as a PDF or a CSV.
+
 ### Scheduled messages and stickers
 
 iOS gives each message a type, one of Unspecified, Reaction, Sticker or Scheduled, in English whatever the phone's language, and Unbubble Export 5 already passes it on. A scheduled message whose time had not come when the chat was read is kept, left out of files and counts, and mentioned on the cover; it can be put in, marked as not sent yet. One whose time had passed is a message like any other, as iOS doesn't say whether it went. The type is what Apple's Shortcuts action declares; it has not yet been seen on a real phone for these two.
@@ -56,6 +66,7 @@ Notes works the same way, simpler: the app listens on `127.0.0.1:47822` and runs
 - **Text, web page, JSON:** the same facts and messages. The web page is one file with its photos inside, and is told to fetch nothing; with more than 300 photos it is a zip with a folder of them. JSON is `unbubble.messages`, version 1. **Copy as text** puts the messages on this iPhone's own clipboard.
 - **CSV:** timestamp with zone, date, time, sender, direction (Sent, Received or Unknown), type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped. `ExportOptions.moreColumns` adds, after those: message number, sender as given, side basis, contact detail and where it came from, type as given, and attachment names, with stricter escaping, and a column guide in the zip.
 - **CSV with attachments:** a zip of the CSV and a folder of the conversation's files.
+- **Evidence package:** all of these in one zip, with a list of SHA-256 sums to check it by.
 - **Notes:** a zip of Markdown files, one per note in a folder per Notes folder, with title and dates in front matter; a PDF with a cover page and the SHA-256 of the CSV; or a CSV with one row per note. Photos, drawings and files inside notes stay in Notes.
 
 ## Building
