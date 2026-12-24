@@ -19,11 +19,12 @@ enum Exporter {
     static let notIncluded = "not included"
 
     enum Failure: LocalizedError {
-        case nothing, noSpace, redactionsShut
+        case nothing, nothingPicked, noSpace, redactionsShut
 
         var errorDescription: String? {
             switch self {
             case .nothing: "There are no messages on those dates."
+            case .nothingPicked: "None of the messages you picked can go into this file. They are redacted, or not on the dates you chose."
             case .redactionsShut: "What you redacted in this chat can't be read just now, so nothing was made. Keep this \(deviceName) unlocked and try again."
             case .noSpace: "There isn't enough free space on this \(deviceName) for the whole file. Free some space and try again."
             }
@@ -43,7 +44,8 @@ enum Exporter {
 
     /// The file the reader asked for.
     static func file(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void = { _ in }) throws -> ExportFile {
-        switch document.options.format {
+        if document.count == 0, document.excerpt != nil { throw Failure.nothingPicked }
+        return switch document.options.format {
         case .pdf: try paged(document, progress: progress)
         case .csv: ExportFile(url: try csv(document))
         case .bundle: ExportFile(url: try bundle(document, progress: progress))
@@ -68,7 +70,7 @@ enum Exporter {
         let from = record.messages.first.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
         let to = record.messages.last.map { day.string(from: Date(timeIntervalSince1970: $0.time)) } ?? ""
         // Nobody should mistake it for the whole, or send the other one by accident.
-        return "Unbubble - \(safe) - \(from) to \(to)" + (record.redactor == nil ? "" : " - redacted")
+        return "Unbubble - \(safe) - \(from) to \(to)" + (record.taken == nil ? "" : " - excerpt") + (record.redactor == nil ? "" : " - redacted")
     }
 
     /// A name every computer can save a file under and write on one line: without what a folder's

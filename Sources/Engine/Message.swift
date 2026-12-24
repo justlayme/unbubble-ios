@@ -525,6 +525,8 @@ struct ExportRecord: Sendable {
     var owedName: String?
     /// Set when the reader chose some dates only.
     var part: Part?
+    /// Set when only some messages were picked.
+    var taken: Taken?
     /// The one name each person's messages are written under (see `sharedNames`).
     var senders: [Sides.Side: String] = [:]
     /// Each message's number in the whole chat, when these are not all of them. Nil is 1, 2, 3.
@@ -601,6 +603,7 @@ struct ExportRecord: Sendable {
         var ownNames: [String: String] = [:]
         var redactor: Redactor?
         var isUncut = false
+        var excerpt: Excerpt?
     }
 
     /// Reads the stored messages a line at a time, oldest first. Call off the main thread.
@@ -627,16 +630,32 @@ struct ExportRecord: Sendable {
         // Which ones are still waiting is told by what they say, so before anything is taken out.
         let waiting = ExportedMessage.Unsent(readAt: (source.readAt ?? Date()).timeIntervalSince1970, keys: source.unsent)
         var isWaiting = messages.map { $0.isPending(waiting) }
+        // The marks name a message by what it says, so an excerpt is found before that changes too.
+        var isPicked: [Bool] = []
+        if let excerpt = source.excerpt {
+            isPicked = Array(repeating: false, count: messages.count)
+            for (index, ref) in Marks.refs(messages, at: Set(excerpt.messages.map(\.time))) where excerpt.messages.contains(ref) { isPicked[index] = true }
+        }
         var relabeled: [String: String] = [:]
         if let redactor = source.redactor {
             redactor.apply(to: &messages, &saved)
             relabeled = redactor.labels(messages.map(\.label))
             if !relabeled.isEmpty { messages = messages.map { message in relabeled[message.label].map(message.signed) ?? message } }
         }
+        // A redacted message that a search for its words brings up would say what is in it.
+        let hides = source.excerpt?.kind == .search && source.redactor != nil
+        if hides, let words = source.excerpt?.words {
+            for index in messages.indices where isPicked[index] && messages[index].redacted.isAny
+            && (messages[index].redacted.messages > 0 || (!words.isEmpty && SearchIndex.ranges(of: words, in: messages[index].text).isEmpty)) { isPicked[index] = false }
+        }
         try Task.checkCancellation()
-        var pending: [ExportedMessage] = []
+        var pending: [ExportedMessage] = [], waitingPicked: Set<Int> = []
         if isWaiting.contains(true) {
             pending = zip(messages, isWaiting).filter(\.1).map(\.0)
+            if !isPicked.isEmpty {
+                waitingPicked = Set(zip(isPicked, isWaiting).filter(\.1).enumerated().filter { $0.element.0 }.map(\.offset))
+                isPicked = zip(isPicked, isWaiting).filter { !$0.1 }.map(\.0)
+            }
             messages = zip(messages, isWaiting).filter { !$0.1 }.map(\.0)
         }
         isWaiting = []
@@ -659,7 +678,8 @@ struct ExportRecord: Sendable {
         if let redactor = source.redactor { record.leaveOut(redactor, relabeled) }
         record.whole = messages.count + pending.count
         record.senders = record.sharedNames()
-        return record
+        guard let excerpt = source.excerpt else { return record }
+        return record.taking(excerpt, at: isPicked.indices.filter { isPicked[$0] }, scheduled: waitingPicked, hidesRedacted: hides)
     }
 
     /// The names beside the messages, without what was redacted.
@@ -701,9 +721,11 @@ struct ExportRecord: Sendable {
         var part = self
         part.messages = []
         part.attachments = [:]
+        part.taken?.picked = []
         var numbers: [Int] = []
         for (index, message) in messages.enumerated() where days.contains(message.time) {
             if let saved = attachments[index] { part.attachments[part.messages.count] = saved }
+            if taken?.picked.contains(index) == true { part.taken?.picked.insert(part.messages.count) }
             part.messages.append(message)
             numbers.append(number(index))
         }
@@ -715,7 +737,7 @@ struct ExportRecord: Sendable {
         part.historyEdge = historyEdge.flatMap { $0.timeIntervalSince1970 >= start ? $0 : nil }
         guard part.messages.count != messages.count else { return part }
         part.numbers = numbers
-        part.part = Part(from: Date(timeIntervalSince1970: start), to: Date(timeIntervalSince1970: end - 1), total: messages.count)
+        part.part = Part(from: Date(timeIntervalSince1970: start), to: Date(timeIntervalSince1970: end - 1), total: taken?.total ?? messages.count)
         return part
     }
 
@@ -726,8 +748,8 @@ struct ExportRecord: Sendable {
     /// With the messages still waiting to be sent in their place.
     func withScheduled() -> ExportRecord {
         guard !scheduled.isEmpty else { return self }
-        var rows = messages.indices.map { (message: messages[$0], number: number($0), files: attachments[$0] ?? []) }
-        rows += scheduled.map { (message: $0.message, number: $0.number, files: $0.files) }
+        var rows = messages.indices.map { (message: messages[$0], number: number($0), files: attachments[$0] ?? [], isPicked: taken?.picked.contains($0) ?? false) }
+        rows += scheduled.map { (message: $0.message, number: $0.number, files: $0.files, isPicked: false) }
         rows.sort { MessageFile.inOrder($0.message, $1.message) }
         var record = self
         record.messages = rows.map(\.message)
@@ -735,6 +757,7 @@ struct ExportRecord: Sendable {
         record.attachments = [:]
         for (index, row) in rows.enumerated() where !row.files.isEmpty { record.attachments[index] = row.files }
         record.scheduled = []
+        record.taken?.picked = Set(rows.indices.filter { rows[$0].isPicked })
         return record
     }
 

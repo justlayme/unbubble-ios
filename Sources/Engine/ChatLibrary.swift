@@ -116,8 +116,8 @@ final class ChatLibrary {
     private(set) var folders: [Folder] = []
     var order: Order { didSet { if order != oldValue { saveIndex() } } }
     private(set) var openID: String?
-    /// The chat that was just deleted, until its folder is gone for good.
-    private(set) var deleted: Entry?
+    /// The chats that were deleted last, together, until their folders are gone for good.
+    private(set) var deleted: [Entry] = []
 
     @ObservationIgnored let index: SearchIndex
     /// The words of every chat are being gone through for the first time, or for new ones.
@@ -377,41 +377,43 @@ final class ChatLibrary {
         return ([base] + (2...max(2, entries.count + 2)).map { "\(base) \($0)" }).first { !taken.contains($0) } ?? base
     }
 
-    /// Takes a chat off the list with everything in it. Its folder is put out of sight whole, so
-    /// a delete that is cut short leaves no half a chat, and `undoDelete` can bring it back until
-    /// another is deleted, `finishDelete` is called or the app starts again.
+    /// Takes chats off the list with everything in them. Their folders are put out of sight whole, so
+    /// a delete that is cut short leaves no half a chat, and `undoDelete` can bring them all back until
+    /// something else is deleted, `finishDelete` is called or the app starts again.
     @discardableResult
-    func delete(_ id: String) -> Bool {
+    func delete(_ ids: [String]) -> Bool {
         finishDelete()
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
-        let entry = entries[index]
-        guard (try? FileManager.default.moveItem(at: folder(id), to: hidden(id))) != nil else {
+        var isDone = true
+        for id in ids {
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { isDone = false; continue }
+            let entry = entries[index]
+            if (try? FileManager.default.moveItem(at: folder(id), to: hidden(id))) != nil { deleted.append(entry) }
             // It can't be renamed. The reader asked for it to go, so it goes for good.
-            guard (try? FileManager.default.removeItem(at: folder(id))) != nil else { return false }
+            else if (try? FileManager.default.removeItem(at: folder(id))) == nil { isDone = false; continue }
             entries.remove(at: index)
             if openID == id { open("") }
-            return true
         }
-        entries.remove(at: index)
-        deleted = entry
-        if openID == id { open("") }
         followIndex()
-        return true
+        return isDone
     }
 
-    func undoDelete() -> String? {
-        guard let entry = deleted, (try? FileManager.default.moveItem(at: hidden(entry.id), to: folder(entry.id))) != nil else { return nil }
-        deleted = nil
-        entries.append(entry)
-        followIndex()
-        return entry.id
+    @discardableResult
+    func delete(_ id: String) -> Bool { delete([id]) }
+
+    /// Brings back what was deleted last, and says which chats those are.
+    @discardableResult
+    func undoDelete() -> [String] {
+        let back = deleted.filter { (try? FileManager.default.moveItem(at: hidden($0.id), to: folder($0.id))) != nil }
+        deleted.removeAll { entry in back.contains { $0.id == entry.id } }
+        entries += back
+        if !back.isEmpty { followIndex() }
+        return back.map(\.id)
     }
 
-    /// The deleted chat is gone for good.
+    /// The deleted chats are gone for good.
     func finishDelete() {
-        guard let entry = deleted else { return }
-        try? FileManager.default.removeItem(at: hidden(entry.id))
-        deleted = nil
+        for entry in deleted { try? FileManager.default.removeItem(at: hidden(entry.id)) }
+        deleted = []
     }
 
     private func hidden(_ id: String) -> URL { root.appending(path: Self.deletedPrefix + id, directoryHint: .isDirectory) }
@@ -463,11 +465,23 @@ final class ChatLibrary {
     }
 
     /// Finds messages in the saved chats, archived ones too.
-    func search(_ query: SearchIndex.Query, after place: SearchIndex.Place? = nil) async -> SearchIndex.Results {
+    func search(_ query: SearchIndex.Query, after place: SearchIndex.Place? = nil, limit: Int = 50) async -> SearchIndex.Results {
         let files = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, folder($0.id).appending(path: "messages.jsonl")) })
         var query = query
         if query.chats == nil { query.chats = entries.map(\.id) }
-        return (try? await index.search(query, files: files, after: place)) ?? .init()
+        return (try? await index.search(query, files: files, limit: limit, after: place)) ?? .init()
+    }
+
+    /// Everything a search finds, and not only its first page: for a file of it.
+    func everything(_ query: SearchIndex.Query) async -> [SearchIndex.Hit] {
+        await refreshIndex()
+        var hits: [SearchIndex.Hit] = [], place: SearchIndex.Place?
+        repeat {
+            let found = await search(query, after: place, limit: 500)
+            hits += found.hits
+            place = found.hits.isEmpty ? nil : found.next
+        } while place != nil && !Task.isCancelled
+        return hits
     }
 
     // MARK: On disk

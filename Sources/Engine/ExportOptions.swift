@@ -211,6 +211,14 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var showsRedacted = false
     /// The names the reader gave this chat and its people, in place of the ones from Messages.
     var usesOwnNames = false
+    /// Only some of the messages, picked for this one file. It is not among the `CodingKeys`, so
+    /// it is never kept: a later file would lack messages with nobody having asked for it.
+    var excerpt: Excerpt?
+
+    private enum CodingKeys: String, CodingKey {
+        case format, layout, paper, ink, textSize, timeZone, clock, header, footer, numbering, people, attachments, moreColumns, includesScheduled, links, pagesPerVolume, closingPage, manifest
+        case exporter, caseName, caseNumber, exhibit, bates, days, showsRedacted, usesOwnNames
+    }
 
     /// As every file was made before there was anything to choose, wherever the phone is.
     init() {}
@@ -275,7 +283,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         var next = ExportOptions()
         next.paper = paper
         (next.exporter, next.caseName, next.caseNumber, next.exhibit, next.days) = (exporter, caseName, caseNumber, exhibit, days)
-        (next.showsRedacted, next.usesOwnNames) = (showsRedacted, usesOwnNames)
+        (next.showsRedacted, next.usesOwnNames, next.excerpt) = (showsRedacted, usesOwnNames, excerpt)
         switch preset {
         case .simple: break
         case .spreadsheet: (next.format, next.moreColumns) = (.csv, true)
@@ -311,7 +319,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
         var options = self
         (options.exporter, options.caseName, options.caseNumber, options.exhibit) = ("", "", "", "")
         (options.bates, options.days) = (nil, nil)
-        (options.showsRedacted, options.usesOwnNames) = (false, false)
+        (options.showsRedacted, options.usesOwnNames, options.excerpt) = (false, false, nil)
         return options
     }
 

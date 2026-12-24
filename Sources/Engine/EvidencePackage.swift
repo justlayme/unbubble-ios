@@ -24,6 +24,8 @@ extension Exporter {
 
         var format = "unbubble.package", version = 1
         var conversation: String
+        /// Set when it holds only messages picked by a bookmark or a search.
+        var excerpt: String?
         var preparedBy, caseName, caseNumber, exhibit: String?
         /// The app and phone that made the package, and what read the messages.
         var madeWith, messagesReadWith, messagesReadAt: String?
@@ -87,7 +89,7 @@ extension Exporter {
             let stamp = fixed("yyyy-MM-dd'T'HH:mm:ssxxx", zone: document.zone)
             func given(_ text: String) -> String? { text.isEmpty ? nil : text }
             let details = PackageDetails(
-                conversation: document.record.chat, preparedBy: given(options.exporter), caseName: given(options.caseName), caseNumber: given(options.caseNumber),
+                conversation: document.record.chat, excerpt: document.excerptWords, preparedBy: given(options.exporter), caseName: given(options.caseName), caseNumber: given(options.caseNumber),
                 exhibit: given(options.exhibit), madeWith: document.madeWith, messagesReadWith: document.readWith, messagesReadAt: document.record.readAt.map(stamp.string), madeAt: stamp.string(from: now),
                 timeZone: document.zone.identifier, messages: document.count, firstMessageNumber: document[0].number,
                 lastMessageNumber: document[document.count - 1].number, pageLabels: options.bates.map { "\($0.label(page: 0)) to \($0.label(page: made.pages - 1))" },
@@ -120,7 +122,9 @@ extension Exporter {
     private static func readMe(_ document: ExportDocument, lost: [String]) -> String {
         let hasFiles = document.counts.attachments > 0
         var lines = [
-            "Messages exported with Unbubble", "Conversation with \(document.record.chat)", "",
+            "Messages exported with Unbubble", "Conversation with \(document.record.chat)",
+        ] + (document.excerptWords.map { ["This is an excerpt. \($0)."] } ?? []) + [
+            "",
             "WHAT IS HERE", "",
             "Messages.pdf: the record to read and print. The first page says what is in it and what is missing. A long record is in several volumes.",
             "Messages.csv: the same messages as a spreadsheet. Column guide.txt says what each column means.",

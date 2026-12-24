@@ -86,8 +86,14 @@ final class ExportEngine {
     static let shortcutLink = URL(string: "https://www.icloud.com/shortcuts/79bb3aad7c0d4dcc9445ef6b76145375")!
 
     private(set) var phase: Phase = .idle {
-        didSet { if phase != oldValue { updateIdleTimer() } }
+        didSet {
+            guard phase != oldValue else { return }
+            updateIdleTimer()
+            if oldValue == .opening || oldValue == .reading, phase != .opening, phase != .reading { readEnded?() }
+        }
     }
+    /// Told when a run is over, however it ended.
+    @ObservationIgnored var readEnded: (() -> Void)?
     private(set) var progress = ExportProgress()
     private(set) var lastDelivery = Date.distantPast
     var errorLine: String?
@@ -156,7 +162,7 @@ final class ExportEngine {
     var toDate = Date()
     var chosenDays: ExportOptions.Days? { someDates ? ExportOptions.Days(from: fromDate, to: toDate) : nil }
     /// The name still owed its newest messages, when the read was stopped before that.
-    var owedName: String? { progress.finished && progress.againMs != nil ? progress.also.last : nil }
+    var owedName: String? { progress.owedName }
     /// Apple's page comes before the first run, and not again unless the Shortcut is missing.
     var opensPageFirst: Bool { !shortcutAdded && !pageOpened }
     private var relaunches = false
@@ -195,9 +201,7 @@ final class ExportEngine {
     @ObservationIgnored private var isTakingUp = false
 
     var sides: Sides { progress.sides }
-    var oneSided: OneSided? {
-        OneSided(mine: mine, theirs: theirs, unknown: unknown, oneName: sides.oneName, knowsReader: progress.knowsReader, quotes: progress.quotes)
-    }
+    var oneSided: OneSided? { progress.oneSided }
     /// The two senders to choose between when nothing says which is the reader.
     var whoToAsk: [(label: String, name: String)] {
         sides.toAsk.map { ($0, (progress.shown[$0] ?? $0).trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -255,10 +259,7 @@ final class ExportEngine {
         return quiet >= max(365 * 86_400, newest - oldest) ? quiet : nil
     }
 
-    private func count(of side: Sides.Side) -> Int {
-        let sides = sides
-        return progress.labels.reduce(0) { $0 + (sides.side(of: $1.key) == side ? $1.value : 0) }
-    }
+    private func count(of side: Sides.Side) -> Int { progress.count(of: side) }
 
     init(library: ChatLibrary? = nil) {
         shortcutAdded = UserDefaults.standard.bool(forKey: Self.addedKey)
@@ -424,26 +425,34 @@ final class ExportEngine {
         return try library.duplicate(id)
     }
 
-    /// Deletes a saved chat, with everything made of it. It can be undone until the next one is
+    /// Deletes a saved chat, with everything made of it. It can be undone until something else is
     /// deleted or the app is closed.
-    func delete(_ id: String) {
-        reopens = id == self.id
-        guard reopens else { library.delete(id); return }
+    func delete(_ id: String) { delete([id]) }
+
+    /// Several together, which come back together.
+    func delete(_ ids: [String]) {
+        guard ids.contains(id) else {
+            reopens = nil
+            library.delete(ids)
+            return
+        }
         guard canLeave else { return }
+        reopens = id
         putAway()
-        library.delete(id)
+        library.delete(ids)
         // Never the deleted chat's own name: it may come back under it.
         begin(UUID().uuidString)
         library.open("")
     }
 
-    /// Brings back the chat that was deleted last.
+    /// Brings back what was deleted last.
     func undoDelete() {
-        if let id = library.undoDelete(), reopens, !isSaved, phase == .idle { open(id) }
-        reopens = false
+        let back = library.undoDelete()
+        if let id = reopens, back.contains(id), !isSaved, phase == .idle { open(id) }
+        reopens = nil
     }
-    /// The deleted chat was the one on the screen.
-    @ObservationIgnored private var reopens = false
+    /// The one of the deleted chats that was on the screen.
+    @ObservationIgnored private var reopens: String?
 
     // MARK: Starting
 
@@ -1880,19 +1889,7 @@ final class ExportEngine {
     /// `ExportRecord.load`, which runs off it.
     func recordSource(_ options: ExportOptions? = nil) -> ExportRecord.Source {
         try? stream?.synchronize()
-        let about = library[id]?.about
-        return ExportRecord.Source(chat: progress.chat, sides: sides, oneSided: oneSided,
-                                   messagesURL: recordsURL, attachmentsURL: savedFilesURL,
-                                   unread: progress.unread, capped: progress.capped, gaps: progress.gaps,
-                                   stoppedAt: progress.isCut ? Date(timeIntervalSince1970: progress.endMs / 1000) : nil,
-                                   readAt: progress.readAt.map(Date.init(timeIntervalSince1970:)), owedName: owedName,
-                                   skipped: progress.skipped, floor: progress.floorMs.map { Date(timeIntervalSince1970: $0 / 1000) },
-                                   names: progress.names, details: progress.details, historyEdge: historyEdge,
-                                   phoneZones: progress.zones.compactMap(TimeZone.init(identifier:)),
-                                   unsent: progress.unsent, firstReadAt: progress.firstReadAt.map(Date.init(timeIntervalSince1970:)),
-                                   title: about?.title ?? "", ownNames: about?.names ?? [:],
-                                   redactor: options?.showsRedacted == true ? nil : Redactor(marks.marks),
-                                   isUncut: options?.showsRedacted == true && !marks.marks.redactions.isEmpty)
+        return ExportRecord.Source(progress, folder: folder, about: library[id]?.about, marks: marks.marks, historyEdge: historyEdge, options: options)
     }
 
     /// The chat as the export screen holds it while it is open: read from disk once, and with
@@ -1985,7 +1982,12 @@ final class ExportEngine {
     /// Makes one file, with what the log and the list of exhibits are to say about it.
     nonisolated func file(_ options: ExportOptions, from sitting: Sitting? = nil, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
         let document = try await document(options, from: sitting)
-        var file = try Exporter.file(document, progress: progress)
+        return try Self.told(try Exporter.file(document, progress: progress), document)
+    }
+
+    /// A finished file with everything the log, the list of exhibits and a draft are to say of it.
+    nonisolated static func told(_ made: ExportFile, _ document: ExportDocument) throws -> ExportFile {
+        var file = made
         let url = file.url, sum = try Exporter.fingerprint(of: url), isEmpty = document.count == 0, options = document.options
         file.photos = Self.photos(document, file: file)
         file.isWholeChat = options.numbering == .wholeChat
@@ -1998,7 +2000,8 @@ final class ExportEngine {
             format: options.format.rawValue, bytes: (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0,
             sha256: sum, manifest: file.manifest, list: file.list, messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
             last: isEmpty ? nil : document[document.count - 1].wholeNumber, days: options.days, options: kept,
-            redactions: document.record.redactor?.revision, redacted: document.record.redactor == nil ? nil : document.counts.redacted)
+            redactions: document.record.redactor?.revision, redacted: document.record.redactor == nil ? nil : document.counts.redacted,
+            excerpt: document.excerpt?.excerpt.kind.rawValue)
         return file
     }
 
@@ -2019,7 +2022,7 @@ final class ExportEngine {
     nonisolated private static func exhibit(_ document: ExportDocument, file: ExportFile, sha256: String) -> ExhibitList.Entry? {
         guard document.count > 0 else { return nil }
         let options = document.options
-        return .init(label: ExhibitList.plain(options.exhibit), conversation: document.record.chat, first: document.span?.first, last: document.span?.last,
+        return .init(label: ExhibitList.plain(options.exhibit), conversation: document.record.chat + (document.excerpt == nil ? "" : " (excerpt)"), first: document.span?.first, last: document.span?.last,
                      timeZone: document.zone.identifier, messages: document.count, firstNumber: document[0].number, lastNumber: document[document.count - 1].number,
                      pages: file.pages, bates: file.pages == nil ? nil : options.bates, file: file.url.lastPathComponent, sha256: sha256, manifest: file.manifest, list: file.list,
                      madeAt: Date().timeIntervalSince1970, caseName: options.caseName, caseNumber: options.caseNumber, preparedBy: options.exporter)
@@ -2034,7 +2037,11 @@ final class ExportEngine {
 
     /// Nothing is added to the log of an export that was deleted meanwhile.
     private func wrote(_ made: ExportFile, of export: UUID) {
-        guard export == self.export, let file = made.made else { return }
+        if export == self.export { wrote(made) }
+    }
+
+    private func wrote(_ made: ExportFile) {
+        guard let file = made.made else { return }
         let entry = ExportLog.Entry(.fileMade, versions: ExportLog.versions(shortcut: nil), file: file)
         log.add(entry)
         if file.manifest != nil { package = entry }
@@ -2042,6 +2049,109 @@ final class ExportEngine {
         // The same bytes made again are the same file.
         madeFiles = [Made(exhibit: exhibit, format: format, isWholeChat: made.isWholeChat)] + madeFiles.filter { $0.id != exhibit.sha256 }.prefix(199)
         Self.write(madeFiles, madeURL)
+    }
+
+    // MARK: Looking at what is left out
+
+    /// The marks whose outcome the reader has looked at, for each kind of file they can differ in.
+    @ObservationIgnored private var seen: Set<String> = []
+
+    /// Something will be left out of this file, and the reader has not looked at it since they last
+    /// changed what is. A chat with nothing redacted is never asked about.
+    func needsReview(_ options: ExportOptions) -> Bool {
+        !options.showsRedacted && !marks.isShut && !marks.marks.redactions.isEmpty && !seen.contains(marks.marks.revision)
+    }
+
+    func review(_ options: ExportOptions) async throws -> RedactionReview {
+        let document = try await document(options)
+        let words = marks.marks.redactions.compactMap { if case .phrase(let words, in: nil) = $0.what { words } else { nil } }
+        let work = Task.detached(priority: .userInitiated) { try RedactionReview(document, words: words) }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    func reviewed(_ review: RedactionReview) { seen.insert(review.revision) }
+
+    // MARK: Several chats at once
+
+    /// Makes one zip of several saved chats. The one on the screen is among them as it is on disk.
+    func make(_ order: SeveralChats.Order) {
+        let several = Several()
+        maker.make(order.chats.count == 1 ? "zip" : "zip of \(order.chats.count.formatted()) chats", commit: { [weak self] _ in self?.wrote(several.files) }) { report in
+            let made = try await self.several(order, progress: report)
+            await several.take(made.files)
+            return made.file
+        }
+    }
+
+    /// What was made of each chat, from the job to the one that writes it down.
+    @MainActor
+    private final class Several {
+        private(set) var files: [String: [ExportFile]] = [:]
+        func take(_ files: [String: [ExportFile]]) { self.files = files }
+    }
+
+    func several(_ order: SeveralChats.Order, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> SeveralChats.Made {
+        if order.chats.contains(id), isSaved {
+            await reviewing?.value
+            try? stream?.synchronize()
+            save()
+        }
+        let chats = order.chats.compactMap(saved), maker = ExportLog.versions(shortcut: nil), place = Exporter.place
+        let work = Task.detached(priority: .userInitiated) { try Exporter.$place.withValue(place) { try SeveralChats.zip(chats, order, maker: maker, progress: progress) } }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// A chat on the list, to make a file of whether or not it is the one on the screen.
+    func saved(_ id: String) -> SavedChat? {
+        library[id].map { SavedChat(id: id, folder: library.folder(id), about: $0.about, title: $0.title) }
+    }
+
+    /// Each chat's log says what was made of it. One that was deleted meanwhile has none.
+    private func wrote(_ files: [String: [ExportFile]]) {
+        for (chat, files) in files where library[chat] != nil {
+            if chat == id { files.forEach(wrote); continue }
+            Self.write(files, in: library.folder(chat))
+        }
+    }
+
+    /// The same for a chat that isn't open: its log, and the list of files made from it.
+    private static func write(_ files: [ExportFile], in folder: URL) {
+        let log = ExportLog(url: folder.appending(path: "log.jsonl")), url = folder.appending(path: "made.json")
+        // A list that is there and can't be read is left as it is.
+        var list = FileManager.default.fileExists(atPath: url.path) ? read([Made].self, url) : []
+        for file in files {
+            guard let made = file.made else { continue }
+            log.add(.init(.fileMade, versions: ExportLog.versions(shortcut: nil), file: made))
+            guard let exhibit = file.exhibit, let format = ExportOptions.Format(rawValue: made.format), let old = list else { continue }
+            list = [Made(exhibit: exhibit, format: format, isWholeChat: file.isWholeChat)] + old.filter { $0.id != exhibit.sha256 }.prefix(199)
+        }
+        if let list { write(list, url) }
+    }
+
+    /// The finished chat a file is made of when nobody says which: the one on the screen, or else
+    /// the one that was opened or changed last.
+    var lastChat: ChatLibrary.Entry? {
+        let whole = library.entries.filter { $0.summary.isFinished && !$0.isShut && $0.summary.messages > 0 }
+        return whole.first { $0.id == library.openID } ?? whole.max { max($0.about.changed, $0.summary.readAt ?? 0) < max($1.about.changed, $1.summary.readAt ?? 0) }
+    }
+
+    /// The usual file of one saved chat, in the background: for Siri and Shortcuts, where there is
+    /// no screen. The chat that is open stays open, and a read goes on.
+    func file(of chat: String, as format: ExportOptions.Format) async throws -> ExportFile {
+        guard let saved = saved(chat) else { throw SavedChat.Left.shut }
+        if chat == id { try? stream?.synchronize(); save() }
+        let options = SeveralChats.Order(chats: [chat], paper: options.paper).options(chat, format)
+        let place = TemporaryFiles.handOut(), maker = ExportLog.versions(shortcut: nil)
+        let made = try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            return try Exporter.$place.withValue(place) {
+                let document = try saved.document(options, maker: maker)
+                guard document.count > 0 else { throw Exporter.Failure.nothing }
+                return try Self.told(try Exporter.file(document), document)
+            }
+        }.value
+        wrote([chat: [made]])
+        return made
     }
 
     // MARK: What is made beside the usual files

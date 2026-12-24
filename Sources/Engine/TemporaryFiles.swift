@@ -45,6 +45,17 @@ enum TemporaryFiles {
         leftovers = []
     }
 
+    /// A folder for a file that Siri or a shortcut asked for. Nothing says when they are done with it, so
+    /// those from more than an hour ago go now, and the rest when the app next starts.
+    static func handOut(now: Date = Date()) -> URL {
+        let manager = FileManager.default, prefix = "asked-"
+        for name in (try? manager.contentsOfDirectory(atPath: messages.path)) ?? [] where name.hasPrefix(prefix) {
+            let url = messages.appending(path: name)
+            if let made = (try? manager.attributesOfItem(atPath: url.path)[.creationDate]) as? Date, now.timeIntervalSince(made) > 3_600 { try? manager.removeItem(at: url) }
+        }
+        return messages.appending(path: prefix + UUID().uuidString, directoryHint: .isDirectory)
+    }
+
     /// Empties a folder and leaves it in place.
     static func empty(_ folder: URL) {
         let manager = FileManager.default

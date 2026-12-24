@@ -22,19 +22,20 @@ struct SavedChatsLink: View {
     }
 }
 
-/// The chat that was deleted last can still come back.
+/// What was deleted last can still come back.
 struct UndoDelete: View {
     @Environment(ExportEngine.self) private var engine
 
     var body: some View {
-        if let gone = engine.library.deleted {
+        let gone = engine.library.deleted
+        if !gone.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(gone.title) is deleted.").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(gone.count == 1 ? "\(gone[0].title) is deleted." : "\(gone.count.formatted()) chats are deleted.").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     QuietButton(title: "Undo") { engine.undoDelete() }
                     QuietButton(title: "Delete for good") { engine.library.finishDelete() }
                 }
-                Note("Undo works until you close Unbubble or delete another chat.")
+                Note("Undo works until you close Unbubble or delete something else.")
             }
             .accessibilityElement(children: .contain)
         }

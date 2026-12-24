@@ -257,7 +257,7 @@ enum PackageCheck {
                 var rest = given
                 rest[Exporter.PackageName.details] = nil
                 if both != rest || details.files.count != both.count { warnings.append("Its two lists, \(last(list.path)) and \(Exporter.PackageName.details), don't say the same. Unbubble writes them alike.") }
-                claims.rows = [("Conversation", details.conversation), ("Case", details.caseName ?? ""), ("Case number", details.caseNumber ?? ""), ("Exhibit", details.exhibit ?? ""),
+                claims.rows = [("Conversation", details.conversation), ("Excerpt", details.excerpt ?? ""), ("Case", details.caseName ?? ""), ("Case number", details.caseNumber ?? ""), ("Exhibit", details.exhibit ?? ""),
                                ("Prepared by", details.preparedBy ?? ""), ("Messages", details.messages.formatted()), ("Messages read on", details.messagesReadAt ?? ""),
                                ("Messages read with", details.messagesReadWith ?? ""),
                                ("Package made on", details.madeAt), ("Package made with", details.madeWith ?? "")].filter { !$0.1.isEmpty }

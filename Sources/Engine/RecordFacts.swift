@@ -55,6 +55,8 @@ extension ExportDocument {
         // Grey Mirror reads this line (`parseCover`) and nothing more may stand in it.
         add("Messages", "\(messages.count.formatted()) (\(counts.sent.formatted()) sent, \(counts.received.formatted()) received)")
 
+        // Before anything else that was chosen: this is not the conversation.
+        if let excerptWords { add("Excerpt", excerptWords, isExtra: true) }
         // What the reader typed or picked.
         for (label, value) in [("Prepared by", options.exporter), ("Case", options.caseName), ("Case number", options.caseNumber), ("Exhibit", options.exhibit)] {
             let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,14 +154,14 @@ extension ExportDocument {
 
     private static let doubtLabels: Set<String> = [
         "Sender unknown", "Senders", "Dates chosen", "Read from", "Read back to", "Phone's history", "Not included", "Not read", "Skipped",
-        "Photos skipped", "Photos not read", "Busy stretches", "Photos and files", "Clocks went back", "Scheduled", "Redacted",
+        "Photos skipped", "Photos not read", "Busy stretches", "Photos and files", "Clocks went back", "Scheduled", "Redacted", "Excerpt",
     ]
 
     /// The facts that say what isn't there, or isn't sure.
     var doubts: [Fact] { facts(fingerprint: "").filter { Self.doubtLabels.contains($0.label) } }
 
     /// Whether the CSV this SHA-256 is of was made with anything but today's choices.
-    private var changesSpreadsheet: Bool { options.moreColumns || options.days != nil || options.numbering != .file || options.includesScheduled || counts.redacted > 0 }
+    private var changesSpreadsheet: Bool { options.moreColumns || options.days != nil || excerpt != nil || options.numbering != .file || options.includesScheduled || counts.redacted > 0 }
 
     /// How much was left out by choice, and that it isn't here in any form.
     var redaction: String {

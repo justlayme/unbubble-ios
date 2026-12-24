@@ -163,10 +163,13 @@ struct ExportFile: Identifiable, Equatable, Sendable {
     struct Photos: Equatable, Sendable { var added, missing: Int }
     var photos: Photos?
     var isWholeChat = false
+    /// For a zip of several chats: how many are in it, their messages, and what isn't and why.
+    struct Several: Equatable, Sendable { var chats, messages: Int; var left: [String] }
+    var several: Several?
     var id: URL { url }
     static func == (a: ExportFile, b: ExportFile) -> Bool { a.url == b.url && a.manifest == b.manifest }
 
-    var isPackage: Bool { list == Exporter.PackageName.list }
+    var isPackage: Bool { list == Exporter.PackageName.list && several == nil }
     var isPDF: Bool { url.pathExtension.lowercased() == "pdf" }
     var bytes: Int { (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
     /// Many mail services turn away more than 20 to 25 MB.

@@ -27,7 +27,7 @@ extension TranscriptPDF {
         let fields = document.options.people
         guard !fields.isEmpty else { return (rows, facts.contains(where: \.isExtra)) }
         // The people come after the case they are in and before how the rest is known.
-        let typed: Set<String> = ["Prepared by", "Case", "Case number", "Exhibit"]
+        let typed: Set<String> = ["Excerpt", "Prepared by", "Case", "Case number", "Exhibit"]
         let at = facts.dropFirst(3).prefix { $0.isExtra && typed.contains($0.label) }.count
         rows.insert(contentsOf: document.peopleTable(fields).enumerated().map { .cells($1, isHead: $0 == 0) }, at: at)
         return (rows, true)
@@ -174,6 +174,7 @@ extension TranscriptPDF {
         let held = held(pages, volume), day = document.format(.long)
         let days = [held.first, held.last].map { day.string(from: document[$0].date) }
         y = list([
+            ("Excerpt", document.excerptWords ?? ""),
             ("Case", options.caseName), ("Case number", options.caseNumber), ("Exhibit", options.exhibit),
             ("Messages", "No. \(document[held.first].number.formatted()) to No. \(document[held.last].number.formatted())"),
             ("Dates", days[0] == days[1] ? days[0] : "\(days[0]) to \(days[1])"),

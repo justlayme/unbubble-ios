@@ -680,7 +680,7 @@ struct TranscriptPDF {
                 case .caseName: return short(options.caseName)
                 case .caseNumber: return options.caseNumber.isEmpty ? "" : "Case \(short(options.caseNumber, least: 14))"
                 case .exhibit: return short(document.exhibit, least: 20) // cut to eight letters, only "Exhibit" would be left
-                case .conversation: return "Conversation with \(short(document.record.chat))"
+                case .conversation: return "\(document.excerpt == nil ? "Conversation" : "Excerpt of the conversation") with \(short(document.record.chat))"
                 case .days: return days
                 case .page:
                     return (volumes > 1 ? "Volume \(pages.volume(of: page) + 1) of \(volumes) · " : "") + "Page \(page + 1) of \(pages.isWhole ? String(pages.count) : ExportDocument.uncounted)"

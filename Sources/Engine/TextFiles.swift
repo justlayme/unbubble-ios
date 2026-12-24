@@ -135,6 +135,9 @@ extension Exporter {
         let exportedBy: String, messagesReadWith: String?, fileMadeWith: String?, preparedBy: String?, caseName: String?, caseNumber: String?, exhibit: String?
         let messagesReadAt: String?, fileMadeAt: String, timeZone: String
         let numbering: String
+        /// Only in a file that holds messages picked by a bookmark or a search.
+        let excerpt: Picked?
+        struct Picked: Encodable { let by: String; let messagesPicked, messagesInWholeChat: Int; let about: String }
         let datesChosen: Span?
         let messagesInWholeChat: Int?
         /// The zones the phone's own clock was set to while the chat was read.
@@ -199,7 +202,9 @@ extension Exporter {
             exportedBy: "Unbubble", messagesReadWith: document.readWith, fileMadeWith: document.madeWith, preparedBy: given(options.exporter),
             caseName: given(options.caseName), caseNumber: given(options.caseNumber), exhibit: given(options.exhibit),
             messagesReadAt: record.readAt.map(stamp.string), fileMadeAt: stamp.string(from: Date()), timeZone: document.zone.identifier,
-            numbering: options.numbering == .wholeChat ? "whole chat" : "this file", datesChosen: document.filter.map { span($0.from, $0.to) },
+            numbering: options.numbering == .wholeChat ? "whole chat" : "this file",
+            excerpt: document.excerpt.map { .init(by: $0.excerpt.kind == .search ? "search" : "bookmarks", messagesPicked: $0.picked.count, messagesInWholeChat: $0.total, about: document.excerptWords ?? "") },
+            datesChosen: document.filter.map { span($0.from, $0.to) },
             messagesInWholeChat: document.filter?.total, phoneTimeZones: record.phoneZones.isEmpty ? nil : record.phoneZones.map(\.identifier),
             counts: .init(messages: document.count, sent: counts.sent, received: counts.received, unknown: counts.unknown, reactions: counts.reactions,
                           stickers: counts.stickers, scheduled: counts.scheduled, attachments: counts.attachments),

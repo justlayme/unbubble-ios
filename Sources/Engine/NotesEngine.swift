@@ -32,8 +32,14 @@ final class NotesEngine {
     static let quietLimit: TimeInterval = 90
 
     private(set) var phase: Phase = .idle {
-        didSet { if phase != oldValue { updateIdleTimer() } }
+        didSet {
+            guard phase != oldValue else { return }
+            updateIdleTimer()
+            if oldValue == .opening || oldValue == .reading, phase != .opening, phase != .reading { readEnded?() }
+        }
     }
+    /// Told when a run is over, however it ended.
+    @ObservationIgnored var readEnded: (() -> Void)?
     private(set) var progress = NotesProgress()
     private(set) var lastDelivery = Date.distantPast
     var errorLine: String?

@@ -67,6 +67,8 @@ final class ExportDocument: Sendable {
          measurements: Measurements? = nil) {
         var options = options.format == .package ? options.forPackage : options
         if let redactor = whole.redactor { options = redactor.strike(options) }
+        // Numbers that jump say where something was left out, on every page of it.
+        if whole.taken != nil { options.numbering = .wholeChat }
         self.options = options
         self.log = whole.redactor?.strike(log) ?? log
         self.maker = maker
