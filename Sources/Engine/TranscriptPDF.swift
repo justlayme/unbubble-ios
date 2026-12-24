@@ -1,15 +1,16 @@
 import ImageIO
 import UIKit
 
-/// The numbered transcript as a PDF, in three steps that can be used apart: measuring every
-/// message, breaking them into pages, and drawing a page. A preview needs only the first two
-/// to say how many pages there are, and draws the one it shows.
+/// The numbered messages as a PDF, one under another or as bubbles, in three steps that can be
+/// used apart: measuring every message, breaking them into pages, and drawing a page. A
+/// preview needs only the first two to say how many pages there are, and draws the one it shows.
+/// The pages around the messages (cover, a volume's first page, the last one) are in `RecordPages.swift`.
 ///
-/// With nothing chosen, every page comes out as it did before there was anything to choose:
-/// The Grey Mirror reads this file (`grey-mirror-unbubble-pdf.js`).
+/// With nothing chosen, every page looks and reads as it did before there was anything to
+/// choose: The Grey Mirror reads this file (`grey-mirror-unbubble-pdf.js`).
 struct TranscriptPDF {
     let document: ExportDocument
-    private let style: Style
+    let style: Style
     private let dayFormat = DateFormatter()
     private let timeFormat = DateFormatter()
     private let footerDay = DateFormatter()
@@ -25,10 +26,11 @@ struct TranscriptPDF {
     }
 
     /// Sizes and colours, all from the options.
-    private struct Style {
+    struct Style {
         let page: CGRect
         let scale: CGFloat
         let isGray: Bool
+        let isBubbles: Bool
         let margin = Exporter.margin
         let bodyFont, metaFont, dayFont: UIFont
         /// How much a message's own line, a day's heading and the space after a message take.
@@ -39,6 +41,7 @@ struct TranscriptPDF {
             let scale = options.textSize.scale
             self.scale = scale
             isGray = options.ink == .blackAndWhite
+            isBubbles = options.layout == .bubbles
             bodyFont = scale == 1 ? Exporter.bodyFont : .systemFont(ofSize: 10.5 * scale)
             metaFont = scale == 1 ? Exporter.metaFont : .systemFont(ofSize: 8.5 * scale, weight: .semibold)
             dayFont = .systemFont(ofSize: 11 * scale, weight: .bold)
@@ -48,8 +51,11 @@ struct TranscriptPDF {
         var width: CGFloat { page.width - margin * 2 }
         /// Where the messages end and the foot of the page begins.
         var bottom: CGFloat { page.height - margin - 16 }
+        /// How wide a message's text may run, and the room a bubble leaves around it.
+        var textWidth: CGFloat { isBubbles ? floor(width * 0.74) - bubble.dx * 2 : width }
+        var bubble: CGVector { isBubbles ? CGVector(dx: 10, dy: 6) : .zero }
         /// The tallest piece of one message's text.
-        var pieceHeight: CGFloat { page.height - margin * 2 - 16 - metaLine - gap - 40 }
+        var pieceHeight: CGFloat { page.height - margin * 2 - 16 - metaLine - gap - 40 - bubble.dy * 2 }
     }
 
     // MARK: Measured
@@ -57,6 +63,8 @@ struct TranscriptPDF {
     struct Picture {
         let url: URL
         let size: CGSize
+        /// Which of its message's attachments it is.
+        let place: Int
     }
 
     /// One line of the layout. Only positions and heights are kept for the whole
@@ -85,28 +93,56 @@ struct TranscriptPDF {
         let nameHeight: CGFloat
     }
 
+    /// A photo after the messages.
+    struct Shot {
+        let message: Int
+        let picture: Picture
+    }
+
+    /// What a page is. Numbers count from 0 through the whole record, whatever file it is in.
+    enum Sheet: Equatable {
+        case cover(Int)
+        /// The first page of every volume but the first.
+        case opening(volume: Int)
+        /// Which of `breaks` it begins at.
+        case messages(Int)
+        case photos(Range<Int>)
+        case closing
+    }
+
     /// Everything a page needs to be drawn, and how many there are.
     struct Pages {
         let measured: Measured
         /// The first row of each page of messages.
         let breaks: [Int]
-        /// How many pages the cover takes: one, unless a lot was asked for on it.
-        let covers: Int
+        let shots: [Shot]
+        let sheets: [Sheet]
+        /// The pages of each file. One, unless the record was asked for in volumes.
+        let volumes: [Range<Int>]
         let fingerprint: String
+        /// The first photo of each message that has any after the messages, and the page each photo is on.
+        fileprivate let firstShot: [Int: Int]
+        fileprivate let shotPages: [Int]
 
-        var count: Int { covers + breaks.count }
+        var count: Int { sheets.count }
+        var paging: ExportDocument.Paging { .init(pages: count, volumes: volumes.count) }
+        func volume(of page: Int) -> Int { volumes.firstIndex { $0.contains(page) } ?? 0 }
+
+        func rows(_ at: Int) -> Range<Int> { breaks[at]..<(at + 1 < breaks.count ? breaks[at + 1] : measured.rows.count) }
     }
 
     private static let pictureBox: CGFloat = 230
     private static let pictureGap: CGFloat = 6
-    private static let pictureKinds: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "webp"]
+    static let pictureKinds: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "webp"]
 
     func measure(_ report: (Double) -> Void = { _ in }) throws -> Measured {
         // Measured once: a photo that can't be read again later still has its place.
-        let pictures = document.options.attachments != .shown ? [:] : document.record.attachments.mapValues { saved in
-            saved.compactMap { item -> Picture? in
+        let isAppendix = document.options.attachments == .appendix
+        let box = isAppendix ? shotBox : CGSize(width: Self.pictureBox, height: Self.pictureBox)
+        let pictures = document.options.attachments != .shown && !isAppendix ? [:] : document.record.attachments.mapValues { saved in
+            saved.enumerated().compactMap { place, item -> Picture? in
                 let file = ExportEngine.attachmentsFolder.appending(path: item.file)
-                return Self.pictureSize(file).map { Picture(url: file, size: $0) }
+                return Self.pictureSize(file, in: box).map { Picture(url: file, size: $0, place: place) }
             }
         }
         var rows: [Row] = []
@@ -119,12 +155,12 @@ struct TranscriptPDF {
             autoreleasepool {
                 let day = dayFormat.string(from: item.date)
                 if day != lastDay { rows.append(Row(message: -1, piece: 0, pieces: 1, height: Float(style.dayLine))); lastDay = day }
-                let parts = pieces(item.body), photos = pictures[index] ?? [], names = files(item)
+                let parts = pieces(item.body), photos = isAppendix ? [] : pictures[index] ?? [], names = document.files(item)
                 var own: [Row] = []
                 func add(_ piece: Int, _ pieces: Int32, _ height: CGFloat) {
                     own.append(Row(message: Int32(index), piece: Int32(piece), pieces: pieces, height: Float(height)))
                 }
-                for (part, piece) in parts.enumerated() { add(part, Int32(parts.count), style.metaLine + textHeight(piece)) }
+                for (part, piece) in parts.enumerated() { add(part, Int32(parts.count), style.metaLine + textHeight(piece) + (piece.isEmpty ? 0 : style.bubble.dy * 2)) }
                 for (part, photo) in photos.enumerated() { add(part, Row.photo, photo.size.height + Self.pictureGap) }
                 for part in names.indices { add(part, Row.file, nameHeight) }
                 // The space under a message belongs to the last thing in it.
@@ -138,10 +174,13 @@ struct TranscriptPDF {
 
     private func textHeight(_ text: String) -> CGFloat {
         guard !text.isEmpty else { return 0 }
-        return height(text, style.bodyFont, style.width, most: .greatestFiniteMagnitude)
+        let tall = height(text, style.bodyFont, style.textWidth, most: .greatestFiniteMagnitude)
+        // UIKit measures some scripts short, which only shows with a bubble round them.
+        guard style.isBubbles, PDFText.isBuilt(text) else { return tall }
+        return max(tall, ceil(PDFText.Layout(NSAttributedString(string: text, attributes: [.font: style.bodyFont]), width: style.textWidth).height))
     }
 
-    private func height(_ text: String, _ font: UIFont, _ width: CGFloat, most: CGFloat = 400) -> CGFloat {
+    func height(_ text: String, _ font: UIFont, _ width: CGFloat, most: CGFloat = 400) -> CGFloat {
         ceil((text as NSString).boundingRect(with: CGSize(width: width, height: most), options: [.usesLineFragmentOrigin],
                                              attributes: [.font: font], context: nil).height)
     }
@@ -171,24 +210,15 @@ struct TranscriptPDF {
         return out
     }
 
-    private func files(_ item: ExportDocument.Item) -> [String] {
-        let saved = item.attachments
-        if saved.isEmpty { return item.lacksAttachment ? ["Attachment: \(Exporter.notIncluded)"] : [] }
-        return saved.map { "Attachment: \($0.file)" }
-    }
-
     /// The line over a message. "No. ", " · Reaction" and "(continued)" are what Grey Mirror looks for.
     private func meta(_ item: ExportDocument.Item, piece: Int) -> String {
         let number = item.number.formatted()
         guard piece == 0 else { return "No. \(number) (continued)" }
-        let kind = item.message.isReaction ? " · Reaction" : item.isPending ? " · Scheduled, not sent yet" : ""
-        var sender = item.sender
-        if item.isShared { sender = item.message.label.isEmpty ? "Unknown" : "Unknown (iPhone's name: \(sender))" }
-        return "No. \(number) · \(timeFormat.string(from: item.date)) · \(sender)\(kind)"
+        return "No. \(number) · \(timeFormat.string(from: item.date)) · \(document.senderLine(item))\(document.kind(item))"
     }
 
     /// The size a photo is drawn at, read without decoding it.
-    private static func pictureSize(_ url: URL) -> CGSize? {
+    private static func pictureSize(_ url: URL, in box: CGSize) -> CGSize? {
         guard pictureKinds.contains(url.pathExtension.lowercased()),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -196,7 +226,7 @@ struct TranscriptPDF {
               var height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
               width > 0, height > 0 else { return nil }
         if ((properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1) >= 5 { swap(&width, &height) }
-        let scale = min(pictureBox / width, pictureBox / height, 1)
+        let scale = min(box.width / width, box.height / height, 1)
         return CGSize(width: ceil(width * scale), height: ceil(height * scale))
     }
 
@@ -214,15 +244,80 @@ struct TranscriptPDF {
             if y + needed + next > style.bottom { breaks.append(index); y = style.margin + (row.carriesOn ? style.metaLine : 0) }
             y += needed
         }
-        let fingerprint = try Exporter.digest(document)
-        return Pages(measured: measured, breaks: breaks, covers: coverPages(pages: breaks.count + 1, fingerprint: fingerprint).count, fingerprint: fingerprint)
+        return bind(measured, breaks, try Exporter.digest(document))
+    }
+
+    private static let shotsOnPage = 4
+
+    /// Puts the pages of messages together with the ones around them, in one file or in several.
+    private func bind(_ measured: Measured, _ breaks: [Int], _ fingerprint: String) -> Pages {
+        var shots: [Shot] = [], firstShot: [Int: Int] = [:]
+        /// How many photos there are up to the end of each page of messages.
+        var shown: [Int] = []
+        if document.options.attachments == .appendix {
+            // A photo follows the page that names it, so it is always in the same volume.
+            for at in breaks.indices {
+                let end = at + 1 < breaks.count ? breaks[at + 1] : measured.rows.count
+                for row in measured.rows[breaks[at]..<end] where row.pieces == Row.file {
+                    let message = Int(row.message)
+                    guard let picture = measured.pictures[message]?.first(where: { $0.place == Int(row.piece) }) else { continue }
+                    if firstShot[message] == nil { firstShot[message] = shots.count }
+                    shots.append(Shot(message: message, picture: picture))
+                }
+                shown.append(shots.count)
+            }
+        }
+        func photoPages(_ photos: Range<Int>) -> Int { (photos.count + Self.shotsOnPage - 1) / Self.shotsOnPage }
+        let most = document.options.pagesPerVolume.map { min(max($0, ExportOptions.volumePages.lowerBound), ExportOptions.volumePages.upperBound) } ?? .max
+        let last = document.options.closingPage ? 1 : 0
+
+        func bound(covers: Int) -> (sheets: [Sheet], volumes: [Range<Int>]) {
+            var parts: [(messages: Range<Int>, photos: Range<Int>)] = []
+            var start = 0, photos = 0, front = covers
+            for at in breaks.indices {
+                let through = shown.isEmpty ? 0 : shown[at]
+                let needed = front + at - start + 1 + photoPages(photos..<through) + (at == breaks.count - 1 ? last : 0)
+                if needed > most, at > start {
+                    let before = shown.isEmpty ? 0 : shown[at - 1]
+                    parts.append((start..<at, photos..<before))
+                    (start, photos, front) = (at, before, 1)
+                }
+            }
+            parts.append((start..<breaks.count, photos..<shots.count))
+            var sheets: [Sheet] = [], volumes: [Range<Int>] = []
+            for (volume, part) in parts.enumerated() {
+                let first = sheets.count
+                sheets += volume == 0 ? (0..<covers).map(Sheet.cover) : [.opening(volume: volume)]
+                sheets += part.messages.map(Sheet.messages)
+                sheets += stride(from: part.photos.lowerBound, to: part.photos.upperBound, by: Self.shotsOnPage).map {
+                    .photos($0..<min($0 + Self.shotsOnPage, part.photos.upperBound))
+                }
+                if volume == parts.count - 1, last > 0 { sheets.append(.closing) }
+                volumes.append(first..<sheets.count)
+            }
+            return (sheets, volumes)
+        }
+        // The cover says how many pages there are, and takes one or more of them itself.
+        var covers = coverPages(.init(pages: breaks.count + 1, volumes: 1), fingerprint: fingerprint).count
+        var whole = bound(covers: covers)
+        for _ in 0..<4 {
+            let needed = coverPages(.init(pages: whole.sheets.count, volumes: whole.volumes.count), fingerprint: fingerprint).count
+            if needed == covers { break }
+            covers = needed
+            whole = bound(covers: covers)
+        }
+        var shotPages = [Int](repeating: 0, count: shots.count)
+        for (page, sheet) in whole.sheets.enumerated() { if case .photos(let range) = sheet { for shot in range { shotPages[shot] = page } } }
+        return Pages(measured: measured, breaks: breaks, shots: shots, sheets: whole.sheets, volumes: whole.volumes, fingerprint: fingerprint,
+                     firstShot: firstShot, shotPages: shotPages)
     }
 
     func laidOut(_ report: (Double) -> Void = { _ in }) throws -> Pages { try paginate(measure(report)) }
 
     // MARK: Drawing
 
-    func write(to url: URL, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
+    /// One file for each volume, given its place from 1 and how many there are.
+    func write(progress: @escaping @Sendable (Double) -> Void, to url: (_ pages: Pages, _ volume: Int) throws -> URL) throws -> (pages: Pages, files: [URL]) {
         // Progress goes to the screen in half-percent steps, not once a page.
         var reported = -1.0
         func report(_ value: Double) {
@@ -231,20 +326,84 @@ struct TranscriptPDF {
             progress(value)
         }
         let pages = try laidOut { report(0.5 * $0) }
-        let format = UIGraphicsPDFRendererFormat()
-        format.documentInfo = [kCGPDFContextTitle as String: "Messages with \(document.record.chat)", kCGPDFContextCreator as String: "Unbubble"]
+        var files: [URL] = []
+        for (volume, range) in pages.volumes.enumerated() {
+            let file = try url(pages, volume)
+            try write(range, of: pages, to: file) { report(0.5 + 0.5 * Double($0) / Double(max(pages.count, 1))) }
+            files.append(file)
+        }
+        return (pages, files)
+    }
+
+    private func write(_ range: Range<Int>, of pages: Pages, to url: URL, _ report: (Int) -> Void) throws {
+        let options = document.options, format = UIGraphicsPDFRendererFormat()
+        var info = [kCGPDFContextTitle as String: "Messages with \(document.record.chat)", kCGPDFContextCreator as String: "Unbubble"]
+        if !options.exporter.isEmpty { info[kCGPDFContextAuthor as String] = options.exporter }
+        if !options.caseName.isEmpty { info[kCGPDFContextSubject as String] = options.caseName }
+        format.documentInfo = info
         try UIGraphicsPDFRenderer(bounds: style.page, format: format).writePDF(to: url) { context in
-            for page in 0..<pages.count where !Task.isCancelled {
-                autoreleasepool {
-                    context.beginPage()
-                    draw(page, of: pages, in: context.cgContext)
-                    if page >= pages.covers { report(0.5 + 0.5 * Double(page - pages.covers) / Double(max(pages.breaks.count, 1))) }
+            PDFText.$shapes.withValue(PDFText.Shapes()) {
+                for page in range where !Task.isCancelled {
+                    autoreleasepool {
+                        context.beginPage()
+                        draw(page, of: pages, in: context.cgContext)
+                        report(page)
+                    }
                 }
             }
+            CGPDFContextSetOutline(context.cgContext, outline(range, of: pages) as CFDictionary)
         }
-        try Exporter.check(url, pages: pages.count)
+        try Exporter.check(url, pages: range.count)
         Exporter.protect(url)
-        return url
+    }
+
+    /// The list a PDF reader shows beside the pages: the cover, each month, the photos. A
+    /// label stamped on the pages is in it too.
+    private func outline(_ range: Range<Int>, of pages: Pages) -> [String: Any] {
+        let month = DateFormatter(), year = DateFormatter()
+        for format in [month, year] {
+            if document.isOwnZone { format.timeZone = document.zone }
+            if document.options.clock != .phone { format.locale = document.options.clock.locale }
+        }
+        month.setLocalizedDateFormatFromTemplate("MMMMyyyy")
+        year.setLocalizedDateFormatFromTemplate("yyyy")
+        func entry(_ title: String, _ page: Int, _ children: [[String: Any]] = []) -> [String: Any] {
+            let label = document.options.bates.map { " · " + $0.label(page: page) } ?? ""
+            var entry: [String: Any] = [kCGPDFOutlineTitle as String: title + label, kCGPDFOutlineDestination as String: page - range.lowerBound + 1]
+            if !children.isEmpty { entry[kCGPDFOutlineChildren as String] = children }
+            return entry
+        }
+        var months: [(year: String, title: String, page: Int)] = [], ends: [[String: Any]] = [], starts: [[String: Any]] = []
+        for page in range {
+            switch pages.sheets[page] {
+            case .cover(0): starts.append(entry("Message record", page))
+            case .opening(let volume): starts.append(entry("Volume \((volume + 1).formatted())", page))
+            case .messages(let at):
+                // Only a day's heading can begin a month, or a page that opens a volume.
+                let rows = pages.measured.rows, own = pages.rows(at)
+                for index in own where rows[index].message < 0 || (index == own.lowerBound && months.isEmpty) {
+                    guard let message = rows[index...].first(where: { $0.message >= 0 }) else { continue }
+                    let date = document[Int(message.message)].date, title = month.string(from: date)
+                    if title != months.last?.title { months.append((year.string(from: date), title, page)) }
+                }
+            case .photos(let shots): if shots.lowerBound == 0 || ends.isEmpty { ends.append(entry("Photos", page)) }
+            case .closing: ends.append(entry("Checking this record", page))
+            case .cover: break
+            }
+        }
+        var middle: [[String: Any]] = []
+        if months.count <= 24 {
+            middle = months.map { entry($0.title, $0.page) }
+        } else {
+            // Years of messages: the months stand under their years.
+            var at = 0
+            while at < months.count {
+                let end = months[at...].firstIndex { $0.year != months[at].year } ?? months.count
+                middle.append(entry(months[at].year, months[at].page, months[at..<end].map { entry($0.title, $0.page) }))
+                at = end
+            }
+        }
+        return [kCGPDFOutlineChildren as String: starts + middle + ends]
     }
 
     var pageSize: CGSize { style.page.size }
@@ -263,68 +422,186 @@ struct TranscriptPDF {
                 context.restoreGState()
             }
         }
-        if page < pages.covers {
-            cover(page, pages: pages)
-            edges(page, of: pages, days: "")
-        } else {
-            let at = page - pages.covers
-            let rows = pages.breaks[at]..<(at + 1 < pages.breaks.count ? pages.breaks[at + 1] : pages.measured.rows.count)
-            messages(rows, pages.measured)
-            edges(page, of: pages, days: days(pages.measured.rows[rows]))
+        switch pages.sheets[page] {
+        case .cover(let at): cover(at, pages: pages)
+        case .opening(let volume): opening(volume, pages: pages)
+        case .messages(let at): messages(pages.rows(at), pages, in: context)
+        case .photos(let range): photos(range, pages, in: context)
+        case .closing: closing(pages: pages)
         }
+        edges(page, of: pages)
     }
 
-    private func messages(_ range: Range<Int>, _ measured: Measured) {
-        let rows = measured.rows, margin = style.margin, bottom = style.bottom
+    private func messages(_ range: Range<Int>, _ pages: Pages, in context: CGContext) {
+        let measured = pages.measured, rows = measured.rows, margin = style.margin, bottom = style.bottom
         var y = margin
-        func write(_ text: String, at top: CGFloat, _ color: UIColor) {
-            let room = CGRect(x: margin, y: top, width: style.width, height: max(0, bottom - top))
-            (text as NSString).draw(with: room, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                    attributes: [.font: style.bodyFont, .foregroundColor: color], context: nil)
-        }
-        func heading(_ text: String) {
-            (text as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [.font: style.metaFont, .foregroundColor: UIColor.darkGray])
+        func isMine(_ item: ExportDocument.Item) -> Bool { style.isBubbles && item.side == .me }
+        func heading(_ item: ExportDocument.Item, piece: Int) {
+            let text = meta(item, piece: piece), attributes: [NSAttributedString.Key: Any] = [.font: style.metaFont, .foregroundColor: UIColor.darkGray]
+            // As it always was, for the page it always was: only new looks and sizes can need it cut.
+            guard style.isBubbles || style.scale != 1 else { return PDFText.line(text, at: CGPoint(x: margin, y: y), attributes) }
+            line(text, at: y, attributes, isRight: isMine(item))
         }
         for at in range {
             let row = rows[at]
             if row.message < 0 {
                 // A heading names the day of the message that follows it.
                 let next = rows[(at + 1)...].first { $0.message >= 0 }.map { Int($0.message) } ?? 0
-                let day = dayFormat.string(from: document[next].date)
-                (day as NSString).draw(at: CGPoint(x: margin, y: y + style.dayDrop), withAttributes: [.font: style.dayFont, .foregroundColor: UIColor.black])
+                let day = dayFormat.string(from: document[next].date), attributes: [NSAttributedString.Key: Any] = [.font: style.dayFont, .foregroundColor: UIColor.black]
+                let x = style.isBubbles ? (style.page.width - (day as NSString).size(withAttributes: attributes).width) / 2 : margin
+                PDFText.line(day, at: CGPoint(x: x, y: y + style.dayDrop), attributes)
                 y += style.dayLine
                 continue
             }
             let item = document[Int(row.message)], part = Int(row.piece)
             if at == range.lowerBound, row.carriesOn {
-                heading(meta(item, piece: 1))
+                heading(item, piece: 1)
                 y += style.metaLine
             }
             switch row.pieces {
             case Row.photo:
-                if let picture = measured.pictures[item.index]?[part], let photo = photo(picture.url) {
-                    photo.draw(in: CGRect(origin: CGPoint(x: margin, y: y + Self.pictureGap / 2), size: picture.size))
+                let picture = measured.pictures[item.index]?[part]
+                if let picture, let photo = photo(picture.url) {
+                    let frame = CGRect(origin: CGPoint(x: isMine(item) ? style.page.width - margin - picture.size.width : margin, y: y + Self.pictureGap / 2), size: picture.size)
+                    draw(photo, in: frame, context)
                 } else {
-                    write("[This photo could not be opened]", at: y + Self.pictureGap / 2, .darkGray)
+                    write("[This photo could not be opened]", in: CGRect(x: margin, y: y + Self.pictureGap / 2, width: style.width, height: bottom - y), .darkGray)
                 }
             case Row.file:
                 // One line: what wraps would read as part of the message.
-                let line = NSMutableParagraphStyle()
-                line.lineBreakMode = .byTruncatingMiddle
-                (files(item)[part] as NSString).draw(in: CGRect(x: margin, y: y, width: style.width, height: measured.nameHeight),
-                                                     withAttributes: [.font: style.bodyFont, .foregroundColor: UIColor.darkGray, .paragraphStyle: line])
+                var name = document.files(item)[part]
+                let attributes: [NSAttributedString.Key: Any] = [.font: style.bodyFont, .foregroundColor: UIColor.darkGray]
+                if let first = pages.firstShot[item.index], let place = measured.pictures[item.index]?.firstIndex(where: { $0.place == part }) {
+                    let shot = first + place
+                    name += " (Photo \((shot + 1).formatted()), page \((pages.shotPages[shot] + 1).formatted()))"
+                    if place == 0 { context.addDestination("message-\(item.index)" as CFString, at: context.convertToDeviceSpace(CGPoint(x: 0, y: max(0, y - 40)))) }
+                    context.setDestination("photo-\(shot + 1)" as CFString, for: context.convertToDeviceSpace(CGRect(x: margin, y: y, width: style.width, height: measured.nameHeight)))
+                }
+                line(name, at: y, attributes, isRight: isMine(item), breaking: .byTruncatingMiddle, tall: measured.nameHeight)
             default:
-                heading(meta(item, piece: part))
+                heading(item, piece: part)
                 let text = row.pieces == 1 ? item.body : pieces(item.body)[part]
-                if !text.isEmpty { write(text, at: y + style.metaLine, .black) }
+                if !text.isEmpty { words(text, of: item, at: y + style.metaLine, in: context) }
             }
             y += min(CGFloat(row.height), bottom - margin)
         }
     }
 
-    private func photo(_ url: URL) -> UIImage? {
+    /// A message's words, on the page or in a bubble.
+    private func words(_ text: String, of item: ExportDocument.Item, at top: CGFloat, in context: CGContext) {
+        let links = document.options.links ? PDFText.links(in: text) : []
+        var frame = CGRect(x: style.margin, y: top, width: style.width, height: max(0, style.bottom - top))
+        var attributes: [NSAttributedString.Key: Any] = [.font: style.bodyFont, .foregroundColor: UIColor.black]
+        if style.isBubbles {
+            let size = (text as NSString).boundingRect(with: CGSize(width: style.textWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
+                                                       attributes: [.font: style.bodyFont], context: nil).size
+            let tall = textHeight(text), isRightToLeft = PDFText.isRightToLeft(text)
+            var bubble = CGRect(x: style.margin, y: top, width: ceil(size.width) + style.bubble.dx * 2, height: tall + style.bubble.dy * 2)
+            if item.side == .me { bubble.origin.x = style.page.width - style.margin - bubble.width }
+            fill(bubble, for: item)
+            // Wrapped to the width it was measured at: a hair less can turn a line.
+            frame = CGRect(x: isRightToLeft ? bubble.maxX - style.bubble.dx - style.textWidth : bubble.minX + style.bubble.dx, y: top + style.bubble.dy,
+                           width: style.textWidth, height: tall)
+            if isRightToLeft {
+                let paragraph = NSMutableParagraphStyle()
+                (paragraph.alignment, paragraph.baseWritingDirection) = (.right, .rightToLeft)
+                attributes[.paragraphStyle] = paragraph
+            }
+            if item.text.isEmpty { attributes[.foregroundColor] = UIColor.darkGray }
+        }
+        // On the plain page a link looks like the rest of the words, as it always did.
+        PDFText.block(text, in: frame, attributes, underlined: style.isBubbles ? links : [])
+        PDFText.open(links, of: text, in: frame, attributes, in: context)
+    }
+
+    /// Sent on the right and filled, received on the left, and a broken outline where nobody
+    /// knows. The three can be told apart without any colour.
+    private func fill(_ frame: CGRect, for item: ExportDocument.Item) {
+        let isMine = item.side == .me, radius = min(12, frame.height / 2)
+        // The corner by the sender is nearly square.
+        let path = UIBezierPath(roundedRect: frame.insetBy(dx: 0.4, dy: 0.4), byRoundingCorners: isMine ? [.topLeft, .topRight, .bottomLeft] : [.topLeft, .topRight, .bottomRight],
+                                cornerRadii: CGSize(width: radius, height: radius))
+        path.lineWidth = 0.8
+        let isPlain = item.message.isReaction || item.side == .unknown || item.isPending
+        switch item.side {
+        case _ where isPlain: UIColor.white.setFill()
+        case .me: (style.isGray ? UIColor(white: 0.86, alpha: 1) : UIColor(red: 0.80, green: 0.945, blue: 0.975, alpha: 1)).setFill()
+        default: (style.isGray ? UIColor.white : UIColor(white: 0.93, alpha: 1)).setFill()
+        }
+        path.fill()
+        if isPlain || style.isGray {
+            if item.side == .unknown || item.isPending { path.setLineDash([3, 2], count: 2, phase: 0) }
+            UIColor(white: 0.45, alpha: 1).setStroke()
+            path.stroke()
+        }
+    }
+
+    /// Photos in a bubble have its round corners, and an edge, so a white one can be seen.
+    private func draw(_ photo: UIImage, in frame: CGRect, _ context: CGContext) {
+        guard style.isBubbles else { return photo.draw(in: frame) }
+        let edge = UIBezierPath(roundedRect: frame, cornerRadius: 10)
+        context.saveGState()
+        edge.addClip()
+        photo.draw(in: frame)
+        context.restoreGState()
+        edge.lineWidth = 0.5
+        UIColor(white: 0.7, alpha: 1).setStroke()
+        edge.stroke()
+    }
+
+    func write(_ text: String, in frame: CGRect, _ color: UIColor, _ font: UIFont? = nil) {
+        PDFText.block(text, in: frame, [.font: font ?? style.bodyFont, .foregroundColor: color])
+    }
+
+    /// One line on the left or the right of the page, cut where it doesn't fit.
+    func line(_ text: String, at y: CGFloat, _ attributes: [NSAttributedString.Key: Any], isRight: Bool = false, x: CGFloat? = nil, width: CGFloat? = nil,
+              breaking: NSLineBreakMode = .byTruncatingTail, tall: CGFloat? = nil) {
+        let room = width ?? style.width, left = x ?? style.margin, size = (text as NSString).size(withAttributes: attributes)
+        guard size.width > room else {
+            return PDFText.line(text, at: CGPoint(x: isRight ? left + room - size.width : left, y: y), attributes)
+        }
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = breaking
+        (text as NSString).draw(in: CGRect(x: left, y: y, width: room, height: tall ?? ceil(size.height)), withAttributes: attributes.merging([.paragraphStyle: cut]) { $1 })
+    }
+
+    // MARK: Photos after the messages
+
+    private var shotGap: CGFloat { 16 }
+    private var shotTop: CGFloat { style.margin + style.dayLine }
+    /// The room for one photo, two across and two down, over its three lines.
+    private var shotCell: CGSize { CGSize(width: (style.width - shotGap) / 2, height: (style.bottom - shotTop - shotGap) / 2) }
+    private var shotBox: CGSize { CGSize(width: shotCell.width, height: shotCell.height - style.metaLine * 3 - 6) }
+
+    private func photos(_ range: Range<Int>, _ pages: Pages, in context: CGContext) {
+        PDFText.line("Photos", at: CGPoint(x: style.margin, y: style.margin), [.font: style.dayFont, .foregroundColor: UIColor.black])
+        let cell = shotCell, box = shotBox
+        let bold: [NSAttributedString.Key: Any] = [.font: style.metaFont, .foregroundColor: UIColor.black]
+        let plain: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: style.metaFont.pointSize), .foregroundColor: UIColor.darkGray]
+        let when = document.format(.medium, .medium)
+        for (place, index) in range.enumerated() {
+            let shot = pages.shots[index], item = document[shot.message], size = shot.picture.size
+            let x = style.margin + CGFloat(place % 2) * (cell.width + shotGap), top = shotTop + CGFloat(place / 2) * (cell.height + shotGap)
+            let frame = CGRect(x: x, y: top + box.height - size.height, width: size.width, height: size.height)
+            context.addDestination("photo-\(index + 1)" as CFString, at: context.convertToDeviceSpace(CGPoint(x: 0, y: max(0, frame.minY - 20))))
+            context.setDestination("message-\(shot.message)" as CFString, for: context.convertToDeviceSpace(CGRect(x: x, y: top, width: cell.width, height: cell.height)))
+            if let photo = photo(shot.picture.url, pixels: 1_000) {
+                photo.draw(in: frame)
+            } else {
+                write("[This photo could not be opened]", in: CGRect(x: x, y: top + box.height - 40, width: cell.width, height: 40), .darkGray)
+            }
+            var y = top + box.height + 5
+            line("Photo \((index + 1).formatted()) · No. \(item.number.formatted())", at: y, bold, x: x, width: cell.width)
+            y += style.metaLine
+            line("\(when.string(from: item.date)) · \(document.senderLine(item))", at: y, plain, x: x, width: cell.width)
+            y += style.metaLine
+            line(item.attachments[shot.picture.place].file, at: y, plain, x: x, width: cell.width, breaking: .byTruncatingMiddle)
+        }
+    }
+
+    private func photo(_ url: URL, pixels: Int = 720) -> UIImage? {
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: 720]
+                                        kCGImageSourceThumbnailMaxPixelSize: pixels]
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               var picture = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         if style.isGray, let context = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -348,44 +625,51 @@ struct TranscriptPDF {
         return sent.first == sent.last ? sent.first ?? "" : sent.joined(separator: " to ")
     }
 
-    private var exhibit: String {
-        let label = document.options.exhibit.trimmingCharacters(in: .whitespacesAndNewlines)
-        return label.isEmpty || label.lowercased().hasPrefix("exhibit") ? label : "Exhibit \(label)"
-    }
-
-    private func edges(_ page: Int, of pages: Pages, days: String) {
-        let options = document.options
-        func text(_ fields: [ExportOptions.PageField]) -> String {
-            fields.map { field in
+    private func edges(_ page: Int, of pages: Pages) {
+        let options = document.options, volumes = pages.volumes.count
+        var days = ""
+        if case .messages(let at) = pages.sheets[page] { days = self.days(pages.measured.rows[pages.rows(at)]) }
+        func text(_ fields: [ExportOptions.PageField], longest: Int) -> String {
+            func short(_ name: String, least: Int = 0) -> String { name.count > max(longest, least) ? name.prefix(max(longest, least)) + "…" : name }
+            return fields.map { field in
                 switch field {
-                case .caseName: return options.caseName
-                case .caseNumber: return options.caseNumber.isEmpty ? "" : "Case \(options.caseNumber)"
-                case .exhibit: return exhibit
-                case .conversation:
-                    let chat = document.record.chat
-                    return "Conversation with \(chat.count > 50 ? chat.prefix(50) + "…" : chat)"
+                case .caseName: return short(options.caseName)
+                case .caseNumber: return options.caseNumber.isEmpty ? "" : "Case \(short(options.caseNumber, least: 14))"
+                case .exhibit: return short(document.exhibit, least: 20) // cut to eight letters, only "Exhibit" would be left
+                case .conversation: return "Conversation with \(short(document.record.chat))"
                 case .days: return days
-                case .page: return "Page \(page + 1) of \(pages.count)"
-                case .documentID: return "ID \(pages.fingerprint.prefix(12))"
+                case .page:
+                    return (volumes > 1 ? "Volume \(pages.volume(of: page) + 1) of \(volumes) · " : "") + "Page \(page + 1) of \(pages.count)"
+                case .documentID: return "ID \(ExportDocument.documentID(pages.fingerprint))"
                 }
             }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
-        let font = UIFont.systemFont(ofSize: min(10, 8 * max(1, style.scale)))
-        func line(_ text: String, at y: CGFloat, isUsual: Bool) {
-            guard !text.isEmpty else { return }
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.gray]
-            let size = (text as NSString).size(withAttributes: attributes)
-            if isUsual || size.width <= style.width {
-                (text as NSString).draw(at: CGPoint(x: (style.page.width - size.width) / 2, y: y), withAttributes: attributes)
+        let size = min(10, 8 * max(1, style.scale))
+        func line(_ fields: [ExportOptions.PageField], at y: CGFloat) {
+            // Long names give way first: the page, the days and the ID are never cut for them.
+            // The usual foot stays as it is.
+            let isUsual = fields == ExportOptions.usualFooter && volumes == 1 && style.scale == 1
+            var words = "", width: CGFloat = 0
+            var attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: size), .foregroundColor: UIColor.gray]
+            for longest in isUsual ? [50] : [50, 36, 24, 14, 8] {
+                words = text(fields, longest: longest)
+                width = (words as NSString).size(withAttributes: attributes).width
+                if width <= style.width { break }
+            }
+            guard !words.isEmpty else { return }
+            if !isUsual, width > style.width {
+                // Everything at once is set a little smaller before anything more is cut.
+                attributes[.font] = UIFont.systemFont(ofSize: max(6, size * style.width / width - 0.1))
+                width = (words as NSString).size(withAttributes: attributes).width
+            }
+            if isUsual || width <= style.width {
+                PDFText.line(words, at: CGPoint(x: (style.page.width - width) / 2, y: y), attributes)
             } else {
-                let middle = NSMutableParagraphStyle()
-                middle.lineBreakMode = .byTruncatingMiddle
-                (text as NSString).draw(in: CGRect(x: style.margin, y: y, width: style.width, height: ceil(size.height)),
-                                        withAttributes: attributes.merging([.paragraphStyle: middle]) { $1 })
+                self.line(words, at: y, attributes, breaking: .byTruncatingMiddle)
             }
         }
-        line(text(options.header), at: style.margin - 22, isUsual: false)
-        line(text(options.footer), at: style.page.height - style.margin + 6, isUsual: options.footer == ExportOptions.usualFooter)
+        line(options.header, at: style.margin - 22)
+        line(options.footer, at: style.page.height - style.margin + 6)
         if let bates = options.bates {
             let label = bates.label(page: page) as NSString
             let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: UIColor.black]
@@ -393,211 +677,5 @@ struct TranscriptPDF {
             let isLeft = bates.position == .topLeft || bates.position == .bottomLeft, isTop = bates.position == .topLeft || bates.position == .topRight
             label.draw(at: CGPoint(x: isLeft ? style.margin : style.page.width - style.margin - width, y: isTop ? 18 : style.page.height - 32), withAttributes: attributes)
         }
-    }
-
-    // MARK: Cover
-
-    /// The rows of the cover, and how many of them were asked for: without any of those the
-    /// cover is the one page it always was.
-    private func coverRows(pages: Int, fingerprint: String) -> (rows: [(String, String)], hasExtras: Bool) {
-        let record = document.record, counts = document.counts, options = document.options
-        let isOwnZone = options.timeZone != nil
-        func format(_ date: DateFormatter.Style, _ time: DateFormatter.Style = .none) -> DateFormatter {
-            let format = DateFormatter()
-            (format.dateStyle, format.timeStyle) = (date, time)
-            if isOwnZone { format.timeZone = document.zone }
-            if options.clock != .phone { format.locale = options.clock.locale }
-            return format
-        }
-        let long = format(.long, .short), day = format(.long)
-        let messages = record.messages, span = document.span
-        var rows: [(String, String)] = [
-            ("First message", span.map { long.string(from: Date(timeIntervalSince1970: $0.first)) } ?? "None"),
-            ("Last message", span.map { long.string(from: Date(timeIntervalSince1970: $0.last)) } ?? "None"),
-            // Grey Mirror reads this line (`parseCover`) and nothing more may stand in it.
-            ("Messages", "\(messages.count.formatted()) (\(counts.sent.formatted()) sent, \(counts.received.formatted()) received)"),
-        ]
-        var extras: [(String, String)] = []
-        for (label, value) in [("Case", options.caseName), ("Case number", options.caseNumber), ("Exhibit", options.exhibit)]
-        where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { extras.append((label, value)) }
-        if !options.people.isEmpty {
-            extras += document.people.filter { $0.side != .unknown || $0.messages > 0 }.prefix(12).map { ($0.name.isEmpty ? "Unknown" : $0.name, about($0)) }
-        }
-        if options.people.contains(.sideBasis) {
-            let parts = Sides.Basis.allCases.compactMap { basis in counts.byBasis[basis].map { "\(Exporter.words(basis)): \($0.formatted())" } }
-            extras.append(("Sent or received", "\(deviceName) does not say which messages are its owner's. How each side is known: \(parts.joined(separator: "; "))"))
-        }
-        if options.numbering == .wholeChat, record.numbers != nil, let first = record.numbers?.min(), let last = record.numbers?.max() {
-            extras.append(("Message numbers", "As in the whole chat: No. \(first.formatted()) to No. \(last.formatted())"))
-        }
-        if let bates = options.bates { extras.append(("Page labels", "\(bates.label(page: 0)) to \(bates.label(page: pages - 1))")) }
-        if counts.scheduled > 0 { extras.append(("Scheduled", "\(counts.scheduled.formatted()) set to be sent later, which had not gone out when the chat was read")) }
-        rows += extras
-        if counts.unknown > 0 {
-            let why = record.sides.oneName || record.oneSided == .oneName ? "\(deviceName) signs both people's messages the same way"
-                : record.oneSided == .unclear ? "\(deviceName) signs every message the same way" : "nothing on \(deviceName) says which of the two people sent them"
-            rows.append(("Sender unknown", "\(counts.unknown.formatted()) messages: \(why)"))
-        }
-        if record.oneSided == .mixed { rows.append(("Senders", "Some may be wrong: most reactions answer a message by the same person")) }
-        if counts.reactions > 0 { rows.append(("Of these, reactions", counts.reactions.formatted())) }
-        if let part = document.filter {
-            rows.append(("Dates chosen", "\(day.string(from: part.from)) to \(day.string(from: part.to)): \(messages.count.formatted()) of the \(part.total.formatted()) messages read"))
-        }
-        if let floor = document.floor { rows.append(("Read from", "\(long.string(from: floor)): anything older was not asked for")) }
-        if let stopped = record.stoppedAt { rows.append(("Read back to", "\(long.string(from: stopped)), where the export was stopped; anything older is not in this file")) }
-        if let name = record.owedName { rows.append(("Not included", "The newest messages filed under \(name), which were not read yet when the export was stopped")) }
-        // What iOS handed over that is not in this file, so the count can be checked.
-        if record.unread > 0 { rows.append(("Not included", "Up to \(record.unread.formatted()) messages \(deviceName) returned in a form that could not be read, counted across all chats")) }
-        let later = document.scheduledLeftOut
-        if later > 0 { rows.append(("Not included", "\(later == 1 ? "1 message" : "\(later.formatted()) messages") set to be sent later, which had not gone out when the chat was read")) }
-        switch record.oneSided {
-        case .onlyMine: rows.append(("Not included", "The other person's messages: \(deviceName) did not hand them over under this name"))
-        case .onlyTheirs: rows.append(("Not included", "The sent messages: \(deviceName) did not hand them over under this name"))
-        default: break
-        }
-        if !document.gaps.isEmpty { rows.append(("Not read", Exporter.gaps(document.gaps, zone: isOwnZone ? document.zone : nil))) }
-        let passed = document.skipped.filter { $0.what == .messages }.map { Stretch(from: $0.from, to: $0.to) }
-        if !passed.isEmpty { rows.append(("Skipped", "By choice of the person exporting: " + Exporter.gaps(passed, zone: isOwnZone ? document.zone : nil))) }
-        if record.capped > 0 { rows.append(("Busy stretches", "\(record.capped.formatted()) stretches reached iOS's limit per search and may be missing messages")) }
-        if counts.attachments > 0 {
-            let without = counts.attachmentsWithout
-            rows.append(("Photos and files", "\(counts.attachments.formatted()) saved"
-                + (without > 0 ? ". About \(without.formatted()) more are marked in the messages: not looked for yet, no longer on this \(deviceName), or not handed over" : "")))
-        } else if counts.attachmentsShown > 0 {
-            rows.append(("Photos and files", "Not in this file. About \(counts.attachmentsShown.formatted()) are marked in the messages"))
-        }
-        let changes = record.clockChanges(in: document.zone)
-        if let change = changes.last {
-            let time = format(.none, .short)
-            rows.append(("Clocks went back", changes.map { day.string(from: $0.to) }.joined(separator: "; ")
-                + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later"))
-        }
-        rows.append(("Pages", pages.formatted()))
-        if let read = record.readAt { rows.append(("Messages read on", long.string(from: read))) }
-        rows += [
-            ("File made on", long.string(from: Date())),
-            ("Time zone", document.zone.identifier),
-            ("SHA-256 of the CSV", fingerprint),
-        ]
-        return (rows, !extras.isEmpty)
-    }
-
-    /// What the reader asked the cover to say about one person.
-    private func about(_ person: ExportDocument.Person) -> String {
-        let fields = document.options.people
-        var parts: [String] = []
-        if fields.contains(.messageCount) { parts.append(person.messages == 1 ? "1 message" : "\(person.messages.formatted()) messages") }
-        if fields.contains(.contact) {
-            parts += person.details.isEmpty ? ["No number or email known"] : person.details.prefix(6).map { "\($0.value) (\(Exporter.words($0.source)))" }
-        }
-        if fields.contains(.givenNames) {
-            let names = person.given.prefix(6).map { $0.label.isEmpty ? "no name" : $0.label }
-            parts.append("\(deviceName)'s names: " + names.joined(separator: ", ") + (person.given.count > 6 ? " and \(person.given.count - 6) more" : ""))
-        }
-        if fields.contains(.sideBasis) {
-            let bases = Sides.Basis.allCases.filter { basis in person.given.contains { $0.basis == basis } }.map(Exporter.words)
-            parts.append((person.side == .me ? "Sent" : person.side == .them ? "Received" : "Side unknown") + (person.side == .unknown ? "" : " (\(bases.joined(separator: ", ")))"))
-        }
-        return parts.joined(separator: "; ")
-    }
-
-    private var noteFont: UIFont { .systemFont(ofSize: 9.5 * style.scale) }
-    private var tableLeft: CGFloat { min(200, 132 * style.scale) }
-    private var tableTop: CGFloat { style.margin + 84 }
-
-    private var note: String {
-        let options = document.options, hasFiles = document.counts.attachments > 0
-        // "Exported by the Unbubble app" is how Grey Mirror recognises this
-        // file (`grey-mirror-unbubble-pdf.js`): keep those words first.
-        var note = "Exported by the Unbubble app from Messages on this \(deviceName), through Apple's Shortcuts."
-        note += !hasFiles ? " Messages without text are marked."
-            : options.attachments == .names ? " The photos and files \(deviceName) handed over are listed by name."
-            : " Photos are shown in place, and the files \(deviceName) handed over are listed by name."
-        note += options.moreColumns || options.days != nil || options.numbering != .file || options.includesScheduled
-            ? " The SHA-256 above is that of the CSV made from this same export with the same choices: keep the two files together to check this record."
-            : " The SHA-256 above is that of the CSV made from this same export, with the same photos and time zone: keep the two files together to check this record."
-        return note
-    }
-
-    /// Which rows of the table under the first three stand on which page of the cover.
-    private func coverPages(pages: Int, fingerprint: String) -> [Range<Int>] {
-        let (rows, hasExtras) = coverRows(pages: pages, fingerprint: fingerprint)
-        let table = rows.dropFirst(3)
-        guard hasExtras || style.scale != 1 else { return [0..<table.count] }
-        let heights = tableHeights(table), noteHeight = height(note, noteFont, style.width) + 12
-        let first = headHeight(rows)
-        if first + heights.reduce(0, +) + CGFloat(table.count) + noteHeight <= style.bottom { return [0..<table.count] }
-        var ranges: [Range<Int>] = [], start = 0, y = first
-        for (index, height) in heights.enumerated() {
-            if y + height > style.bottom, index > start {
-                ranges.append(start..<index)
-                (start, y) = (index, style.margin + 40)
-            }
-            y += height + 7
-        }
-        ranges.append(start..<heights.count)
-        // The note goes under the last row, on a page of its own if it must.
-        if y + noteHeight > style.bottom { ranges.append(heights.count..<heights.count) }
-        return ranges
-    }
-
-    private func tableHeights(_ table: ArraySlice<(String, String)>) -> [CGFloat] {
-        table.map { max(height($0.0, style.metaFont, tableLeft - 10), height($0.1, style.bodyFont, style.width - tableLeft)) }
-    }
-
-    /// Where the table begins, under the title and the three lines that stand on their own.
-    private func headHeight(_ rows: [(String, String)]) -> CGFloat {
-        var y = tableTop
-        y += height("Message record", .systemFont(ofSize: 26, weight: .bold), style.width) + 8
-        y += height("Conversation with \(document.record.chat)", .systemFont(ofSize: 15 * style.scale), style.width) + 28
-        for (label, value) in rows.prefix(3) { y += height(label, style.metaFont, style.width) + 2 + height(value, style.bodyFont, style.width) + 12 }
-        return y + 4
-    }
-
-    private func cover(_ page: Int, pages: Pages) {
-        let margin = style.margin, width = style.width
-        let ranges = coverPages(pages: pages.count, fingerprint: pages.fingerprint)
-        let (rows, _) = coverRows(pages: pages.count, fingerprint: pages.fingerprint)
-        let table = rows.dropFirst(3)
-        var y = margin
-        func line(_ text: String, _ font: UIFont, gap: CGFloat, color: UIColor = .black) {
-            let tall = height(text, font, width)
-            (text as NSString).draw(with: CGRect(x: margin, y: y, width: width, height: tall), options: [.usesLineFragmentOrigin],
-                                    attributes: [.font: font, .foregroundColor: color], context: nil)
-            y += tall + gap
-        }
-        if page == 0 {
-            Exporter.mark(at: CGPoint(x: margin, y: margin), pitch: 3.2, isGray: style.isGray)
-            y = tableTop
-            line("Message record", .systemFont(ofSize: 26, weight: .bold), gap: 8)
-            line("Conversation with \(document.record.chat)", .systemFont(ofSize: 15 * style.scale), gap: 28)
-            // The span and the count stand on their own, label above value, as Grey Mirror reads
-            // them. The rest is a list of two columns: with everything there is to say, one above
-            // the other would run off the page.
-            for (label, value) in rows.prefix(3) {
-                line(label, style.metaFont, gap: 2, color: .darkGray)
-                line(value, style.bodyFont, gap: 12)
-            }
-            y += 4
-        } else {
-            line("Message record, continued", .systemFont(ofSize: 15 * style.scale, weight: .bold), gap: 0)
-            y = margin + 40
-        }
-        guard page < ranges.count else { return }
-        let range = ranges[page], left = tableLeft
-        let heights = Array(tableHeights(table)[range])
-        let noteHeight = style.scale == 1 ? 60 : height(note, noteFont, width) + 12
-        let gap = ranges.count > 1 ? 7
-            : min(7, max(1, (style.bottom - noteHeight - y - heights.reduce(0, +)) / CGFloat(max(table.count, 1))))
-        for ((label, value), height) in zip(Array(table)[range], heights) {
-            (label as NSString).draw(with: CGRect(x: margin, y: y + style.bodyFont.ascender - style.metaFont.ascender, width: left - 10, height: height),
-                                     options: [.usesLineFragmentOrigin], attributes: [.font: style.metaFont, .foregroundColor: UIColor.darkGray], context: nil)
-            (value as NSString).draw(with: CGRect(x: margin + left, y: y, width: width - left, height: height),
-                                     options: [.usesLineFragmentOrigin], attributes: [.font: style.bodyFont, .foregroundColor: UIColor.black], context: nil)
-            y += height + gap
-        }
-        guard page == ranges.count - 1 else { return }
-        y += 12
-        line(note, noteFont, gap: 0, color: .darkGray)
     }
 }

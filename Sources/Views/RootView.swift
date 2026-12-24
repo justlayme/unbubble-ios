@@ -1,5 +1,6 @@
 import StoreKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @Environment(ExportEngine.self) private var engine
@@ -352,6 +353,9 @@ private struct FinishedView: View {
     /// The reader's own date range (review, 2026-11-11: "declare the start and end date").
     /// The PDF was asked for before the chat's photos were.
     @State private var asksAboutPhotos = false
+    @State private var asksWhichText = false
+    /// What Copy did, under the list it is in.
+    @State private var copied: String?
     @Environment(\.openURL) private var openURL
     /// The Grey Mirror answers its greymirror:// scheme (listed in LSApplicationQueriesSchemes).
     private var greyMirrorInstalled: Bool { UIApplication.shared.canOpenURL(URL(string: "greymirror://")!) }
@@ -397,6 +401,16 @@ private struct FinishedView: View {
                     Text("This chat shows about \(engine.attachmentsShown.formatted()) photos and files. Unbubble can go back for them now, and the PDF then shows the photos in place.")
                 }
                 Seam()
+                OptionRow(glyph: .page, title: "Text, web page or JSON",
+                          detail: "Plain text to paste or attach, a web page that opens without the internet, or a file for other programs.") { asksWhichText = true }
+                .confirmationDialog("Text, web page or JSON", isPresented: $asksWhichText, titleVisibility: .visible) {
+                    Button("Copy as text") { copyText() }
+                    Button("Plain text file") { export(.text) }
+                    Button("Web page") { export(.html) }
+                    Button("JSON") { export(.json) }
+                    Button("Cancel", role: .cancel) {}
+                }
+                Seam()
                 if savedFiles > 0 {
                     OptionRow(glyph: .folder, title: "CSV with attachments",
                               detail: "A .zip of the spreadsheet and a folder of \(engine.someDates ? "the photos and files from these days" : savedFiles == 1 ? "1 photo or file" : "\(savedFiles.formatted()) photos and files"). The PDF shows the photos too.") { export(.bundle) }
@@ -409,6 +423,7 @@ private struct FinishedView: View {
                 }
             }
             .disabled(engine.maker.isBusy)
+            if let copied { Note(copied) }
             if let line = engine.filesNote { Note(line) }
             if engine.hasFilesMissing {
                 Note("\(savedFiles.formatted()) photos and files saved. About \((engine.attachmentsShown - savedFiles).formatted()) more are marked in the messages: not looked for yet, no longer on this \(deviceName), or not handed over. Opening the chat in Messages, tapping the name at the top and downloading its photos there can bring some back.")
@@ -569,13 +584,44 @@ private struct FinishedView: View {
         Task { await engine.fetchFiles(within: days.map { $0.lowerBound...$0.upperBound }) }
     }
 
+    private var chosenDays: ExportOptions.Days? { engine.someDates ? ExportOptions.Days(from: engine.fromDate, to: engine.toDate) : nil }
+
+    /// The messages as text on this phone's own clipboard: it is not handed to the reader's
+    /// other devices, as nothing here leaves the phone unasked.
+    private func copyText() {
+        var options = engine.options
+        options.days = chosenDays
+        let engine = engine, chosen = options
+        copied = "Copying…"
+        Task {
+            do {
+                let document = try await engine.document(chosen)
+                let text = await Task.detached(priority: .userInitiated) { Exporter.copied(document) }.value
+                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+                copied = document.count == 0 ? "There are no messages on those dates."
+                    : "\(document.count == 1 ? "1 message" : "\(document.count.formatted()) messages") copied. You can paste on this \(deviceName) only."
+            } catch {
+                copied = "Couldn't copy the messages: \(error.localizedDescription)"
+            }
+            if let copied { AccessibilityNotification.Announcement(copied).post() }
+        }
+    }
+
     /// `asUsual` leaves out whatever was chosen for files: The Grey Mirror reads Unbubble's
     /// spreadsheet by its usual columns.
     private func export(_ format: ExportOptions.Format, asUsual: Bool = false) {
-        let title = switch format { case .csv: "CSV"; case .pdf: "PDF"; case .bundle: "CSV with attachments" }
+        copied = nil
+        let title = switch format {
+        case .csv: "CSV"
+        case .pdf: "PDF"
+        case .bundle: "CSV with attachments"
+        case .text: "text file"
+        case .html: "web page"
+        case .json: "JSON"
+        }
         var options = asUsual ? ExportOptions() : engine.options
         options.format = format
-        options.days = engine.someDates ? ExportOptions.Days(from: engine.fromDate, to: engine.toDate) : nil
+        options.days = chosenDays
         let engine = engine, chosen = options
         engine.maker.make(title) { report in try await engine.file(chosen, progress: report) }
     }

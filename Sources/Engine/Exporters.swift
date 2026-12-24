@@ -46,6 +46,9 @@ enum Exporter {
         case .pdf: try pdf(document, progress: progress)
         case .csv: try csv(document)
         case .bundle: try bundle(document)
+        case .text: try text(document)
+        case .html: try html(document, progress: progress)
+        case .json: try json(document)
         }
     }
 
@@ -236,9 +239,60 @@ enum Exporter {
     static let bodyFont = UIFont.systemFont(ofSize: 10.5)
     static let metaFont = UIFont.systemFont(ofSize: 8.5, weight: .semibold)
 
+    /// One PDF, or a zip of its volumes with their CSV and a list of them all, when it is long
+    /// or that was asked for.
     static func pdf(_ document: ExportDocument, progress: @escaping @Sendable (Double) -> Void) throws -> URL {
         guard document.count > 0 else { throw Failure.nothing }
-        return try TranscriptPDF(document).write(to: destination(base(document), "pdf"), progress: progress)
+        let name = base(document), pdf = TranscriptPDF(document)
+        if !document.options.manifest, document.options.pagesPerVolume == nil {
+            return try pdf.write(progress: progress) { _, _ in destination(name, "pdf") }.files[0]
+        }
+        let work = TemporaryFiles.messages.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let folder = work.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let made = try pdf.write(progress: progress) { pages, volume in
+            let count = pages.volumes.count, digits = String(count).count
+            return destination(count == 1 ? name : name + " - Volume " + String(format: "%0\(digits)d", volume + 1) + " of \(count)", "pdf", in: folder)
+        }
+        if made.files.count == 1, !document.options.manifest {
+            // Not long enough for a second volume: the one file it always was.
+            let url = destination(name, "pdf")
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: made.files[0], to: url)
+            return url
+        }
+        let sheet = folder.appending(path: "\(name).csv")
+        try FileManager.default.moveItem(at: try csv(document), to: sheet)
+        try Data(manifest(document, made.files.enumerated().map { volume, url in
+            let held = pdf.held(made.pages, volume), pages = made.pages.volumes[volume]
+            return (url, "Pages \(pages.lowerBound + 1) to \(pages.upperBound) of \(made.pages.count), "
+                + "messages No. \(document[held.first].number) to No. \(document[held.last].number)"
+                + (document.options.bates.map { ", labels \($0.label(page: pages.lowerBound)) to \($0.label(page: pages.upperBound - 1))" } ?? ""))
+        } + [(sheet, "The same messages as a spreadsheet. Its SHA-256 is the one printed in the PDF")]).utf8).write(to: folder.appending(path: "Manifest.txt"))
+        return try zipped(folder, to: destination(name, "zip"))
+    }
+
+    /// The files of a record with their SHA-256, for whoever is handed them. The last lines
+    /// are as shasum reads them, so all the files can be checked at once.
+    static func manifest(_ document: ExportDocument, _ files: [(url: URL, what: String)]) throws -> String {
+        let time = fixed("yyyy-MM-dd HH:mm:ss xxx", zone: document.zone)
+        var lines = ["Manifest", "Conversation with \(document.record.chat)"]
+        if !document.options.exporter.isEmpty { lines.append("Prepared by \(document.options.exporter)") }
+        for (label, value) in [("Case", document.options.caseName), ("Case number", document.options.caseNumber), ("Exhibit", document.options.exhibit)] where !value.isEmpty {
+            lines.append("\(label): \(value)")
+        }
+        if let read = document.record.readAt { lines.append("Messages read on \(time.string(from: read))") }
+        lines.append("Files made on \(time.string(from: Date()))")
+        if let made = document.madeWith { lines.append("Made with \(made)") }
+        var sums: [String] = []
+        for (url, what) in files {
+            let sum = try fingerprint(of: url), bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            lines += ["", url.lastPathComponent, "    \(what)", "    \(bytes) bytes", "    SHA-256 \(sum)"]
+            sums.append("\(sum)  \(url.lastPathComponent)")
+        }
+        lines += ["", ExportDocument.hashMeaning, ExportDocument.hashHowTo, "", "For shasum -a 256 -c:"] + sums
+        return lines.joined(separator: "\n") + "\n"
     }
 
     /// iOS's PDF writer says nothing when the phone runs out of space: the file is cut off

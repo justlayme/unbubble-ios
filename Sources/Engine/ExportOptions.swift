@@ -4,8 +4,14 @@ import Foundation
 /// value nobody touched gives the same file as before, byte for byte in the CSV, which The
 /// Grey Mirror reads.
 struct ExportOptions: Codable, Equatable, Sendable {
-    enum Format: String, Codable, CaseIterable, Sendable { case pdf, csv, bundle }
-    enum Layout: String, Codable, CaseIterable, Sendable { case transcript }
+    enum Format: String, Codable, CaseIterable, Sendable { case pdf, csv, bundle, text, html, json }
+
+    enum Layout: String, Codable, CaseIterable, Sendable {
+        /// One message under another, as a record is read. How every PDF was made before 1.4.
+        case transcript
+        /// As Messages shows them: sent on the right, received on the left.
+        case bubbles
+    }
 
     enum Paper: String, Codable, CaseIterable, Sendable {
         case letter, a4, legal
@@ -17,6 +23,16 @@ struct ExportOptions: Codable, Equatable, Sendable {
             case .a4: CGSize(width: 595, height: 842)
             case .legal: CGSize(width: 612, height: 1008)
             }
+        }
+
+        /// What printers hold where the phone is set to be: Letter in North America and the
+        /// countries that share its paper, A4 everywhere else.
+        static func usual(in region: Locale.Region? = Locale.current.region) -> Paper {
+            guard let region else { return .letter }
+            let letter: Set<Locale.Region> = [.unitedStates, .canada, .mexico, .guatemala, .belize, .elSalvador, .honduras, .nicaragua, .costaRica, .panama,
+                                              .colombia, .venezuela, .chile, .dominicanRepublic, .puertoRico, .philippines, .guam, Locale.Region("VI"),
+                                              .americanSamoa, .northernMarianaIslands]
+            return letter.contains(region) ? .letter : .a4
         }
     }
 
@@ -72,6 +88,8 @@ struct ExportOptions: Codable, Equatable, Sendable {
     enum Attachments: String, Codable, CaseIterable, Sendable {
         /// Photos in place, and everything by name.
         case shown
+        /// Photos after the messages, larger, each with the number of its message.
+        case appendix
         case names
         /// As if none had been fetched.
         case left
@@ -125,6 +143,9 @@ struct ExportOptions: Codable, Equatable, Sendable {
         }
     }
 
+    /// Fewest and most pages a volume can be asked to have.
+    static let volumePages = 20...2_000
+
     static let usualFooter: [PageField] = [.conversation, .days, .page]
 
     var format = Format.pdf
@@ -145,15 +166,33 @@ struct ExportOptions: Codable, Equatable, Sendable {
     var moreColumns = false
     /// Messages set to be sent later that had not gone out when the chat was read.
     var includesScheduled = false
+    /// Web addresses in a PDF open when they are tapped. Nothing is fetched to make them.
+    var links = true
+    /// The most pages in one PDF. Longer ones come as several, numbered on from each other.
+    var pagesPerVolume: Int?
+    /// A last page with the whole SHA-256 and what it does and doesn't show.
+    var closingPage = false
+    /// The PDF comes in a zip with its CSV and a list of both with their SHA-256.
+    var manifest = false
 
     // These belong to one chat, and are never carried over to the next.
+    /// Who made the export, as they want it written.
+    var exporter = ""
     var caseName = ""
     var caseNumber = ""
     var exhibit = ""
     var bates: Bates?
     var days: Days?
 
+    /// As every file was made before there was anything to choose, wherever the phone is.
     init() {}
+
+    /// What a phone that has chosen nothing starts with: the usual file, on its region's paper.
+    static func first(in region: Locale.Region? = Locale.current.region) -> ExportOptions {
+        var options = ExportOptions()
+        options.paper = .usual(in: region)
+        return options
+    }
 
     /// Anything missing, or written by a version that knew more, falls back by itself: what
     /// was chosen for the rest still counts.
@@ -173,6 +212,11 @@ struct ExportOptions: Codable, Equatable, Sendable {
         attachments = values.lenient(.attachments, .shown)
         moreColumns = values.lenient(.moreColumns, false)
         includesScheduled = values.lenient(.includesScheduled, false)
+        links = values.lenient(.links, true)
+        pagesPerVolume = values.lenient(.pagesPerVolume, nil)
+        closingPage = values.lenient(.closingPage, false)
+        manifest = values.lenient(.manifest, false)
+        exporter = values.lenient(.exporter, "")
         caseName = values.lenient(.caseName, "")
         caseNumber = values.lenient(.caseNumber, "")
         exhibit = values.lenient(.exhibit, "")
@@ -188,7 +232,8 @@ struct ExportOptions: Codable, Equatable, Sendable {
     /// would leave messages out, or be plain wrong, with nobody having asked for it.
     var forAnyChat: ExportOptions {
         var options = self
-        (options.caseName, options.caseNumber, options.exhibit, options.bates, options.days) = ("", "", "", nil, nil)
+        (options.exporter, options.caseName, options.caseNumber, options.exhibit) = ("", "", "", "")
+        (options.bates, options.days) = (nil, nil)
         return options
     }
 
@@ -196,10 +241,10 @@ struct ExportOptions: Codable, Equatable, Sendable {
     private static func url(_ folder: URL) -> URL { folder.appending(path: "options.json") }
 
     /// What was chosen for this chat, or else how files were last made.
-    static func remembered(folder: URL, defaults: UserDefaults = .standard) -> ExportOptions {
+    static func remembered(folder: URL, defaults: UserDefaults = .standard, region: Locale.Region? = Locale.current.region) -> ExportOptions {
         let decoder = JSONDecoder()
         if let data = try? Data(contentsOf: url(folder)), let options = try? decoder.decode(ExportOptions.self, from: data) { return options }
-        return defaults.data(forKey: key).flatMap { try? decoder.decode(ExportOptions.self, from: $0) }?.forAnyChat ?? ExportOptions()
+        return defaults.data(forKey: key).flatMap { try? decoder.decode(ExportOptions.self, from: $0) }?.forAnyChat ?? first(in: region)
     }
 
     /// The whole of it beside the chat, which goes when the chat is deleted; the rest for the next one.
