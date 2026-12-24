@@ -8,7 +8,7 @@ of squares, a cyan mono kicker, a large headline, then the app or what it makes.
 leads with open source. No price words here (App Review Guideline 2.3.7): "free" is said in the
 description and the promotional text. Every person and message is made up.
 """
-import concurrent.futures, csv, hashlib, html, json, os, random, subprocess, sys, tempfile
+import concurrent.futures, csv, hashlib, html, io, json, os, random, subprocess, sys, tempfile, zipfile
 
 PHONE, PAD, OUT = (os.path.abspath(p) for p in sys.argv[1:4])
 FONTS = os.path.expanduser('~/aso-final/compose-unbubble/fonts')
@@ -53,9 +53,11 @@ def pdf_pages(folder):
 
 
 def sheet(folder):
-    name = next(f for f in os.listdir(os.path.join(folder, 'export')) if f.endswith('.csv'))
-    with open(os.path.join(folder, 'export', name), encoding='utf-8-sig', newline='') as f:
-        rows = [r for _, r in zip(range(24), csv.DictReader(f))]
+    # With photos saved, the spreadsheet comes in the zip beside them.
+    name = next(f for f in os.listdir(os.path.join(folder, 'export')) if f.endswith('.zip'))
+    with zipfile.ZipFile(os.path.join(folder, 'export', name)) as z:
+        with z.open(next(n for n in z.namelist() if n.endswith('.csv'))) as raw:
+            rows = [r for _, r in zip(range(24), csv.DictReader(io.TextIOWrapper(raw, encoding='utf-8-sig', newline='')))]
     stamp = next(k for k in rows[0] if k.lower() in ('timestamp', 'date', 'time'))
     body = ''.join(f'<tr><td>{html.escape(r[stamp][:10])}</td><td>{html.escape(r[stamp][11:16])}</td><td>{html.escape(r["Sender"])}</td>'
                    f'<td class="{r["Direction"].lower()}">{r["Direction"]}</td><td>{html.escape(r["Message"]) or "&nbsp;"}</td></tr>' for r in rows)
@@ -73,7 +75,7 @@ def body(kind, what, folder, pages):
 def page(slide, pad, folder, pages):
     name, kicker, title, line, (kind, what) = slide
     w, h = (2064, 2752) if pad else (1320, 2868)
-    s = dict(left=150, top=150, kick=44, head=132, sub=58, art=660, device=1800, radius=54) if pad else \
+    s = dict(left=150, top=150, kick=44, head=132, sub=58, art=708, device=1800, radius=54) if pad else \
         dict(left=96, top=152, kick=37, head=124, sub=52, art=850, device=1044, radius=96)
     return f'''<!doctype html><meta charset="utf-8"><style>
 @font-face {{ font-family: Geist; src: url(file://{FONTS}/geist-sans-latin-var.woff2); font-weight: 100 900; }}

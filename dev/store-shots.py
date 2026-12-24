@@ -7,7 +7,7 @@ ten years of a chat between Alex Morgan and Sam Rivera, some of it photos.
   python3 dev/store-shots.py <simulator udid> <output folder>
 
 Writes home, reading, files, finished, notes-home, notes-reading .png and the export itself
-(PDF, CSV, zip) for dev/compose-shots.py.
+(PDF, and the zip with the CSV and photos) for dev/compose-shots.py.
 """
 import datetime as dt, importlib.util, json, os, random, shutil, struct, subprocess, sys, time, urllib.parse, urllib.request, zlib
 
@@ -18,8 +18,8 @@ e2e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e2e)
 CHAT, ME = 'Sam Rivera', 'Alex Morgan'
 os.makedirs(OUT, exist_ok=True)
 
-LINES = ["Hey! It's Alex from the party", "Call me when you're free", "Good morning", "Did you see the game last night?", "Happy birthday!!",
-         "Booked for 7:30", "On my way", "Saturday afternoon?", "Free in 20", "Yes! What a finish", "Haha that's perfect", "Thank you for today",
+LINES = ["Hey! It's Alex from the party", "Call me when you get home", "Good morning", "Did you see the game last night?", "Happy birthday!!",
+         "Booked for 7:30", "On my way", "Saturday afternoon?", "There in 20", "Yes! What a finish", "Haha that's perfect", "Thank you for today",
          "Home safe", "Same time next week?", "Running ten minutes late, sorry", "Can you grab milk on the way home", "7 works", "That was so good",
          "Left the keys with your neighbor", "Just landed", "Send me the photos when you get a chance", "How did the interview go?", "They said yes!!",
          "Knew it. Proud of you", "Dinner at mine on Friday?", "I'll bring dessert", "Is the 9:15 train still running?", "It is, platform 4"]

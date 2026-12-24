@@ -25,6 +25,9 @@ struct RootView: View {
     @Environment(\.verticalSizeClass) private var height
     /// The screen's own margin under the pinned bar: the home indicator's, or none.
     @State private var footInset: CGFloat = 0
+    /// How far below the safe area the window's own buttons reach, when an iPad shows the app
+    /// in a window. Read out here: inside the scroll view the system reports no corner at all.
+    @State private var windowButtons: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -33,8 +36,6 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if showsPicker {
                         SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue }))
-                            // Clear of the window buttons, when an iPad shows the app in a small window.
-                            .containerCornerOffset(.leading, sizeToFit: true)
                     }
                     if let line = errorLine {
                         Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
@@ -56,12 +57,13 @@ struct RootView: View {
                         }
                     }
                 }
-                .modifier(Column())
+                .modifier(Column(top: max(14, windowButtons)))
             }
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { footInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top } action: { windowButtons = $0 }
         .foregroundStyle(Theme.ink)
         .shares(engine.maker)
         .shares(notes.maker)
