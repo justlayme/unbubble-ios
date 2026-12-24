@@ -1,12 +1,14 @@
 # Unbubble for iPhone: privacy policy
 
-Last updated: December 13, 2026
+Last updated: December 24, 2026
 
 Unbubble exports a conversation from Messages, or your notes from Notes, on your iPhone into files you control.
 
 **What Unbubble reads.** You run the Unbubble Export 5 Shortcut, which you add to Apple's Shortcuts app. Apple shows you each permission. The Shortcut reads messages on your iPhone and passes them to the Unbubble app over the iPhone's own internal loopback address. To find the conversation you picked, it reads through your messages in date order, and Unbubble keeps only that conversation. The text of everything else is dropped as it arrives and is never written anywhere. If you tap Add photos and files, the Shortcut also passes over that conversation's photos, videos and files, and Unbubble keeps copies with the export on your iPhone.
 
 **What it notes about your other conversations.** Two things, both on your iPhone only. While it reads, Unbubble keeps in memory the name of each conversation that goes past, who wrote in it, and how many messages there were and when, to work out which sender is you and whether part of the conversation you picked is filed under another number or name. That is gone when the app closes. With the export it saves how many messages the iPhone had on each day, as numbers only, to tell you when iPhone itself hasn't finished indexing older messages; any other number or name that belongs to the same person, because you said so or because iPhone signs its messages with that person's name; and, for one you said is someone else, a short code made from the name in place of the name.
+
+**The log of an export.** With each conversation's export, Unbubble keeps a log of how it was made: the versions of the app, the Shortcut and iOS, the iPhone's model and time zone, each stretch of time read and how many messages it held, what was tried again or passed over, the name of the conversation and any other name counted with it, the name you said is yours, and the files you made. It holds no message text. It stays on your iPhone with the export and is deleted with it. Your choices for how files are made are kept too; a case name or number you type is kept with that export only.
 
 **What Unbubble reads from Notes.** Only if you choose Notes and run the Unbubble Notes Export 2 Shortcut. Apple shows you each permission. The Shortcut reads each note's title, text, folder name and the dates it was made and last changed, and passes them to the Unbubble app over the same internal loopback address (127.0.0.1). It does not read photos, drawings or files inside notes. A locked note comes through as its title, without its text. Run from Unbubble, the Shortcut sends notes to nothing but this address on your iPhone. (The same Shortcut, started from the unbubble.my Notes web page instead, sends to that web service; that is a separate choice, made on that page, and covered by its own policy.)
 

@@ -22,6 +22,22 @@ Apple's messages don't say which ones are yours. What they carry is a sender's n
 - A person who writes from a number or email that isn't on their card lands in a conversation of their own, while your side stays under their name. The app notices the missing half. It adds it by itself only when iPhone signs it with the contact's own name, and asks otherwise.
 - What can't be told is written down as Unknown, never guessed. Reactions quote the message they answer, so the app also checks that the quoted messages are there, and on the right side.
 
+Every message in an export knows how its side is known: a contact match, picked in the app, inferred, or unknown (`Sides.Basis`).
+
+### How a file is made
+
+A finished read becomes one `ExportDocument`: the messages with their numbers, who sent each and how that is known, the people, what is missing, and how the file is wanted (`ExportOptions`). Every exporter reads that and nothing else. `TranscriptPDF` measures, breaks into pages and draws in three separate steps.
+
+An untouched `ExportOptions` gives the same files the app has always made. The Grey Mirror knows Unbubble's CSV by its exact eight columns, and the PDF by the wording of its cover and message lines, so anything new is off until someone picks it, and "Open in The Grey Mirror" always makes the usual CSV.
+
+`ExportLog` writes down how an export was made, beside it and on the phone only: versions, each stretch read, what was asked for again or passed over, names joined, and files made with their SHA-256. It has names in it and no message text. An export begun before 1.4 says that its log starts later.
+
+### Scheduled messages and stickers
+
+iOS gives each message a type, one of Unspecified, Reaction, Sticker or Scheduled, in English whatever the phone's language, and Unbubble Export 5 already passes it on. A scheduled message whose time had not come when the chat was read is kept, left out of files and counts, and mentioned on the cover; it can be put in, marked as not sent yet. One whose time had passed is a message like any other, as iOS doesn't say whether it went. The type is what Apple's Shortcuts action declares; it has not yet been seen on a real phone for these two.
+
+What needs a new Shortcut, because Export 5 doesn't send it: whether a scheduled message was sent or cancelled, and whatever else iOS may offer about one, such as which message a sticker was put on.
+
 ### When a run stops
 
 Shortcuts ends a run whose action takes too long, and can't catch an error. The app then asks for the same stretch in smaller pieces, down to the one it can't get past, and says in the export which stretch that was. Photos and files work the same way: one that iPhone can't hand over costs only itself.
@@ -35,7 +51,7 @@ Notes works the same way, simpler: the app listens on `127.0.0.1:47822` and runs
 ## Output
 
 - **PDF:** a printable record with a cover page, dates, times, senders, numbered messages and pages, and photos. The cover also says what is not in it, and prints the SHA-256 of the CSV of the same messages, so anyone with that file can check it.
-- **CSV:** timestamp with zone, date, time, sender, direction (Sent, Received or Unknown), type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped.
+- **CSV:** timestamp with zone, date, time, sender, direction (Sent, Received or Unknown), type, text and attachment paths. Cells a spreadsheet would run as formulas are escaped. `ExportOptions.moreColumns` adds, after those: message number, sender as given, side basis, contact detail and where it came from, type as given, and attachment names, with stricter escaping, and a column guide in the zip.
 - **CSV with attachments:** a zip of the CSV and a folder of the conversation's files.
 - **Notes:** a zip of Markdown files, one per note in a folder per Notes folder, with title and dates in front matter; a PDF with a cover page and the SHA-256 of the CSV; or a CSV with one row per note. Photos, drawings and files inside notes stay in Notes.
 
@@ -47,5 +63,7 @@ Needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app needs
 xcodegen generate
 open Unbubble.xcodeproj
 ```
+
+`dev/unit-tests-on-mac.sh` runs the unit tests on the Mac itself, with no project and no Simulator.
 
 Debug builds accept `-ub-token <token>` (Messages) and `-ub-notes-token <token>` (Notes; `dev/notes-e2e.sh` plays a run), which drives the receiver with scripted requests and no Shortcut behind it. The Simulator shares the Mac's loopback address, so a script on the Mac can play the part of the Shortcut. `dev/shortcut-e2e.py <simulator>` plays whole phones that way: chats split over two names, a message that ends every run, repeated deliveries, years of silence, photos iPhone can't hand over.
