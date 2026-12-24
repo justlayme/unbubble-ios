@@ -426,6 +426,7 @@ final class ExportEngine {
             pass.tries = 0
             pass.deadInRow = 0
             progress.files = pass
+            log.add(.init(.filesStarted, found: pass.windows.count - pass.index))
             return await launch()
         }
         phase = .opening
