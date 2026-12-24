@@ -14,11 +14,15 @@ final class ExportLog {
         case read, readFiles
         /// Back to the newest message, for a name added on the way.
         case again
+        /// Back only for what was passed over, or on past the day the read was asked to stop at.
+        case secondLook, further
         case retried, gap, skipped
         case joined, keptApart, picked
         case paused, finished, filesStarted, filesFinished, fileMade
         /// A number or email was added to a person or taken off again. Which one is not written down.
         case detailAdded, detailRemoved
+        /// Saved photos and files were deleted from the app, and the messages kept.
+        case filesDeleted
     }
 
     struct Versions: Codable, Equatable, Sendable {
@@ -164,6 +168,8 @@ final class ExportLog {
             case .read: what = "Read \(stretch): \(entry.found ?? 0) messages in all chats, \(entry.kept ?? 0) new in this one"
             case .readFiles: what = "Looked for photos and files in \(stretch)"
             case .again: what = "Went back to the newest message, down to \(entry.from.map(date) ?? ""), for a name that was added"
+            case .secondLook: what = "Went back for \(entry.found ?? 0) stretches that were skipped or could not be read"
+            case .further: what = "Asked to read further back\(note.isEmpty ? "" : ", to \(note)")"
             case .retried: what = "Asked again for \(stretch): \(note)"
             case .gap: what = "Could not read \(stretch), and went on"
             case .skipped: what = "Left out \(stretch): \(note)"
@@ -181,6 +187,7 @@ final class ExportLog {
                     + (file?.manifest.map { ". SHA-256 of its \(Exporter.PackageName.list) \($0)" } ?? "")
             case .detailAdded: what = "The person exporting added a contact detail: \(note)"
             case .detailRemoved: what = "The person exporting took off a contact detail they had added: \(note)"
+            case .filesDeleted: what = "Deleted the \(entry.found ?? 0) photos and files that were saved with this chat"
             case nil: what = entry.event
             }
             lines.append("\(time.string(from: Date(timeIntervalSince1970: entry.at)))  \(what)")

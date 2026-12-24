@@ -270,6 +270,8 @@ struct ExportProgress: Codable, Sendable {
     var details: [PersonDetail] = []
     /// How far back the reader asked to go, when not to the start.
     var floorMs: Double?
+    /// Set while only what was passed over is being read.
+    var secondLook: SecondLook?
 
     init() {}
 
@@ -328,6 +330,7 @@ struct ExportProgress: Codable, Sendable {
         confirmed = try read(.confirmed, [])
         details = values.lenient(.details, [])
         floorMs = try values.decodeIfPresent(Double.self, forKey: .floorMs)
+        secondLook = try values.decodeIfPresent(SecondLook.self, forKey: .secondLook)
     }
 
     /// Every name the chosen chat goes by.

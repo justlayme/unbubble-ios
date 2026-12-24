@@ -38,7 +38,7 @@ final class ExportLogTests: XCTestCase {
         options.caseNumber = "24-CV-1"
         let file = ExportLog.MadeFile(format: "csv", bytes: 5, sha256: "abc", messages: 2, first: 1, last: 2, options: options.forAnyChat)
         let events: [ExportLog.Event] = [.began, .run, .startsLate, .read, .readFiles, .again, .retried, .gap, .skipped, .joined, .keptApart, .picked,
-                                         .paused, .finished, .filesStarted, .filesFinished, .fileMade]
+                                         .paused, .finished, .filesStarted, .filesFinished, .fileMade, .secondLook, .further, .filesDeleted]
         var entries = events.map { ExportLog.Entry($0, stretch: Stretch(from: 0, to: 1000), versions: ExportLog.versions(shortcut: "5"), file: file) }
         entries.append(try JSONDecoder().decode(ExportLog.Entry.self, from: Data(#"{"at":1,"event":"beamed"}"#.utf8)))
         let lines = ExportLog.text(entries, zone: TimeZone(identifier: "UTC")!).split(separator: "\n").dropFirst(2)
