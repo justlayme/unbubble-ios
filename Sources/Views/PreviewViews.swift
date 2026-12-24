@@ -11,6 +11,9 @@ struct PreviewPane: View {
     @State private var shown: ExportPreview?
     @State private var failure: String?
     @State private var isWorking = true
+    /// Which choices the picture is of: first pages that come late for others are not shown.
+    @State private var drawn: ExportOptions?
+    @State private var wanted: ExportOptions?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -29,19 +32,25 @@ struct PreviewPane: View {
             .frame(height: height)
             .clipped()
             .overlay(Rectangle().strokeBorder(Theme.line))
-            .opacity(isWorking && shown != nil ? 0.55 : 1)
+            .opacity(isWorking && shown != nil && drawn != options ? 0.55 : 1)
             Text(caption).font(.footnote.monospacedDigit()).foregroundStyle(Theme.soft)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("preview-caption")
         }
         // Choosing again starts it over, and what was under way stops.
         .task(id: options) {
-            isWorking = true
+            (isWorking, wanted) = (true, options)
             do {
                 if shown != nil { try await Task.sleep(for: .milliseconds(350)) }
-                let made = try await engine.preview(options)
+                let options = options
+                let made = try await engine.preview(options) { first in
+                    Task { @MainActor in
+                        guard isWorking, wanted == options, drawn != options else { return }
+                        (shown, failure, drawn) = (first, nil, options)
+                    }
+                }
                 try Task.checkCancellation()
-                (shown, failure) = (made, nil)
+                (shown, failure, drawn) = (made, nil, options)
             } catch is CancellationError {
                 return
             } catch {
@@ -52,9 +61,11 @@ struct PreviewPane: View {
     }
 
     private var caption: String {
+        if isWorking, drawn == options { return "The first pages. Counting the rest" }
         if isWorking { return shown == nil ? "Making the preview" : "Updating the preview" }
         switch shown {
         case .pages(_, let some, let all, let volumes):
+            guard let all else { return "" }
             return (all == 1 ? "1 page" : "\(all.formatted()) pages") + (volumes > 1 ? " in \(volumes.formatted()) files" : "")
                 + (some < all ? ". The first of them are shown here" : "")
         case .table(let rows, let messages):

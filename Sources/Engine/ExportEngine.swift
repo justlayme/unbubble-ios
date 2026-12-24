@@ -880,6 +880,8 @@ final class ExportEngine {
         package = nil
         relaunches = false
         errorLine = nil
+        sitting?.loading.cancel()
+        (sitting, isSitting) = (nil, false)
     }
 
     /// With nothing read yet it is the run that can't start, and the reader has to see why.
@@ -1665,25 +1667,71 @@ final class ExportEngine {
                                    phoneZones: progress.zones.compactMap(TimeZone.init(identifier:)))
     }
 
-    /// The finished read, read from disk off the main thread.
-    func record() async throws -> ExportRecord {
+    /// The chat as the export screen holds it while it is open: read from disk once, and with
+    /// what was measured of it. Every preview, and the file made from the screen, start from it.
+    struct Sitting: Sendable {
+        fileprivate let source: ExportRecord.Source
+        fileprivate let sizes: [Int]
+        fileprivate let loading: Task<ExportRecord, Error>
+        fileprivate let measurements = Measurements()
+    }
+    @ObservationIgnored private var sitting: Sitting?
+    @ObservationIgnored private var isSitting = false
+
+    /// The export screen has opened.
+    func beginSitting() { isSitting = true }
+
+    /// It has closed. What a file is being made from stays until that is made, and no longer.
+    func endSitting() {
+        isSitting = false
+        if !maker.isBusy { sitting?.loading.cancel() }
+        sitting = nil
+    }
+
+    /// The finished read, from the export screen's if that is still how things are.
+    private func seated(_ held: Sitting? = nil) async throws -> (record: ExportRecord, measurements: Measurements?) {
         // What it says about one side missing comes from going through the same file.
         await reviewing?.value
+        try Task.checkCancellation()
         let source = recordSource()
-        return try await Task.detached(priority: .userInitiated) { try ExportRecord.load(source) }.value
+        let load = { Task.detached(priority: .userInitiated) { try ExportRecord.load(source) } }
+        let sizes = [source.messagesURL, source.attachmentsURL].map(StorageUse.size)
+        // The one a file was asked for from, which the screen itself no longer needs.
+        if let held, held.source == source, held.sizes == sizes, let record = try? await held.loading.value { return (record, held.measurements) }
+        guard isSitting else {
+            let loading = load()
+            return (try await withTaskCancellationHandler { try await loading.value } onCancel: { loading.cancel() }, nil)
+        }
+        // A detail added under People, another name for the reader, a photo: then it is read anew.
+        if sitting?.source != source || sitting?.sizes != sizes {
+            sitting?.loading.cancel()
+            sitting = Sitting(source: source, sizes: sizes, loading: load())
+        }
+        let sitting = sitting!
+        do { return (try await sitting.loading.value, sitting.measurements) } catch {
+            // The next one tries again.
+            if self.sitting?.loading == sitting.loading { self.sitting = nil }
+            throw error
+        }
     }
+
+    /// The finished read, read from disk off the main thread.
+    func record() async throws -> ExportRecord { try await seated().record }
 
     /// The finished read as a file is made from it.
-    func document(_ options: ExportOptions) async throws -> ExportDocument {
-        let record = try await record()
+    func document(_ options: ExportOptions, from held: Sitting? = nil) async throws -> ExportDocument {
+        let (record, measurements) = try await seated(held)
         let url = log.url, maker = ExportLog.versions(shortcut: nil)
-        return await Task.detached(priority: .userInitiated) { ExportDocument(record, options: options, log: ExportLog.entries(url), maker: maker) }.value
+        return await Task.detached(priority: .userInitiated) {
+            ExportDocument(record, options: options, log: ExportLog.entries(url), maker: maker, measurements: measurements)
+        }.value
     }
 
-    /// The first of a file, before it is made. Nothing is kept or written down.
-    nonisolated func preview(_ options: ExportOptions) async throws -> ExportPreview {
+    /// The first of a file, before it is made. Nothing is kept or written down. `soon` has the
+    /// first pages of a long one before they have been counted.
+    nonisolated func preview(_ options: ExportOptions, soon: @escaping @Sendable (ExportPreview) -> Void = { _ in }) async throws -> ExportPreview {
         let document = try await document(ExportPreview.options(options))
-        let work = Task.detached(priority: .userInitiated) { try ExportPreview.make(document) }
+        let work = Task.detached(priority: .userInitiated) { try ExportPreview.make(document, soon: soon) }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
@@ -1697,15 +1745,15 @@ final class ExportEngine {
     /// Makes a file and hands it over. A package opens its result, where its number is. It is
     /// written down as made once it is there to be handed over, and not before.
     func make(_ options: ExportOptions, for handOff: FileMaker.HandOff? = nil) {
-        let export = export
+        let export = export, sitting = sitting
         maker.make(options.format.title, for: handOff ?? (options.format == .package ? .show : .share), commit: { [weak self] in self?.wrote($0, of: export) }) {
-            report in try await self.file(options, progress: report)
+            report in try await self.file(options, from: sitting, progress: report)
         }
     }
 
     /// Makes one file, with what the log and the list of exhibits are to say about it.
-    nonisolated func file(_ options: ExportOptions, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
-        let document = try await document(options)
+    nonisolated func file(_ options: ExportOptions, from sitting: Sitting? = nil, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
+        let document = try await document(options, from: sitting)
         var file = try Exporter.file(document, progress: progress)
         let url = file.url, sum = try Exporter.fingerprint(of: url), isEmpty = document.count == 0, options = document.options
         file.photos = Self.photos(document, file: file)

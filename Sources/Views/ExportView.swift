@@ -60,6 +60,9 @@ struct ExportView: View {
         .background { Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 } }
         .presentationSizing(.page)
         .preferredColorScheme(.dark)
+        // Before the preview asks for it. It ends once this page has closed, and a file made
+        // from here has begun.
+        .onAppear { engine.beginSitting() }
     }
 
     // MARK: Making it

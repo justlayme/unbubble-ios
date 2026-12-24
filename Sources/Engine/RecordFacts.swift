@@ -16,6 +16,8 @@ extension ExportDocument {
     struct Paging {
         let pages: Int
         let volumes: Int
+        /// False in a preview that is still being measured.
+        var isCounted = true
     }
 
     var isOwnZone: Bool { options.timeZone != nil }
@@ -34,6 +36,9 @@ extension ExportDocument {
         let label = options.exhibit.trimmingCharacters(in: .whitespacesAndNewlines)
         return label.isEmpty || label.lowercased().hasPrefix("exhibit") ? label : "Exhibit \(label)"
     }
+
+    /// In place of a number a preview hasn't got to yet.
+    static let uncounted = "\u{2026}"
 
     /// The short form of the CSV's SHA-256 that stands on a page.
     static func documentID(_ fingerprint: String) -> String { String(fingerprint.prefix(12)) }
@@ -66,7 +71,7 @@ extension ExportDocument {
         if let paging, paging.volumes > 1 {
             add("Volumes", "This record is in \(paging.volumes.formatted()) files. Messages and pages are numbered on from one to the next", isExtra: true)
         }
-        if let bates = options.bates, let paging { add("Page labels", "\(bates.label(page: 0)) to \(bates.label(page: paging.pages - 1))", isExtra: true) }
+        if let bates = options.bates, let paging { add("Page labels", "\(bates.label(page: 0)) to \(paging.isCounted ? bates.label(page: paging.pages - 1) : Self.uncounted)", isExtra: true) }
         if counts.scheduled > 0 { add("Scheduled", "\(counts.scheduled.formatted()) set to be sent later, which had not gone out when the chat was read", isExtra: true) }
 
         if counts.unknown > 0 {
@@ -122,7 +127,7 @@ extension ExportDocument {
             add("Clocks went back", changes.map { day.string(from: $0.to) }.joined(separator: "; ")
                 + ". \(deviceName) gives messages from the repeated hour the earlier time, so those from \(time.string(from: change.from)) to \(time.string(from: change.to.addingTimeInterval(-1))) may have been sent an hour later")
         }
-        if let paging { add("Pages", paging.pages.formatted()) }
+        if let paging { add("Pages", paging.isCounted ? paging.pages.formatted() : Self.uncounted) }
         if let read = record.readAt { add("Messages read on", long.string(from: read)) }
         add("File made on", long.string(from: Date()))
         add("Time zone", zone.identifier)

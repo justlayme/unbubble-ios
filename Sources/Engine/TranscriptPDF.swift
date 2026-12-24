@@ -120,12 +120,14 @@ struct TranscriptPDF {
         /// The pages of each file. One, unless the record was asked for in volumes.
         let volumes: [Range<Int>]
         let fingerprint: String
+        /// False for the first pages of a long chat while the rest is still being measured.
+        let isWhole: Bool
         /// The first photo of each message that has any after the messages, and the page each photo is on.
         fileprivate let firstShot: [Int: Int]
         fileprivate let shotPages: [Int]
 
         var count: Int { sheets.count }
-        var paging: ExportDocument.Paging { .init(pages: count, volumes: volumes.count) }
+        var paging: ExportDocument.Paging { .init(pages: count, volumes: volumes.count, isCounted: isWhole) }
         func volume(of page: Int) -> Int { volumes.firstIndex { $0.contains(page) } ?? 0 }
 
         func rows(_ at: Int) -> Range<Int> { breaks[at]..<(at + 1 < breaks.count ? breaks[at + 1] : measured.rows.count) }
@@ -135,13 +137,15 @@ struct TranscriptPDF {
     private static let pictureGap: CGFloat = 6
     static let pictureKinds: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "webp"]
 
-    func measure(_ report: (Double) -> Void = { _ in }) throws -> Measured {
+    /// Every message, or only the first few.
+    func measure(first most: Int = .max, _ report: (Double) -> Void = { _ in }) throws -> Measured {
+        let count = min(most, document.count)
         // Measured once: a photo that can't be read again later still has its place.
         let isAppendix = document.options.attachments == .appendix
         let box = isAppendix ? shotBox : CGSize(width: Self.pictureBox, height: Self.pictureBox)
         var pictures: [Int: [Picture]] = [:]
         if document.options.attachments == .shown || isAppendix {
-            for (index, saved) in document.record.attachments {
+            for (index, saved) in document.record.attachments where index < count {
                 // Every photo is opened for its size, which takes a while with thousands.
                 try Task.checkCancellation()
                 pictures[index] = saved.enumerated().compactMap { place, item -> Picture? in
@@ -149,31 +153,49 @@ struct TranscriptPDF {
                 }
             }
         }
+        // Measuring words is nearly all of the work, so every core takes a share of it. Between
+        // rounds, a few hundredths of a second apart, is when it can be stopped.
+        let nameHeight = textHeight("Attachment"), share = 250, atOnce = max(1, ProcessInfo.processInfo.activeProcessorCount) * 2
         var rows: [Row] = []
-        rows.reserveCapacity(document.count + document.count / 20)
-        var lastDay = ""
-        let nameHeight = textHeight("Attachment")
-        for item in document.items {
-            let index = item.index
+        rows.reserveCapacity(count + count / 20)
+        for start in stride(from: 0, to: count, by: share * atOnce) {
             try Task.checkCancellation()
-            autoreleasepool {
-                let day = dayFormat.string(from: item.date)
-                if day != lastDay { rows.append(Row(message: -1, piece: 0, pieces: 1, height: Float(style.dayLine))); lastDay = day }
-                let parts = pieces(item.body), photos = isAppendix ? [] : pictures[index] ?? [], names = document.files(item)
-                var own: [Row] = []
-                func add(_ piece: Int, _ pieces: Int32, _ height: CGFloat) {
-                    own.append(Row(message: Int32(index), piece: Int32(piece), pieces: pieces, height: Float(height)))
+            let end = min(count, start + share * atOnce), parts = (end - start + share - 1) / share
+            var made = [[Row]](repeating: [], count: parts)
+            made.withUnsafeMutableBufferPointer { made in
+                // Each share writes its own place and no other.
+                nonisolated(unsafe) let made = made
+                DispatchQueue.concurrentPerform(iterations: parts) { part in
+                    let from = start + part * share
+                    made[part] = self.rows(from..<min(end, from + share), isAppendix ? [:] : pictures, nameHeight)
                 }
-                for (part, piece) in parts.enumerated() { add(part, Int32(parts.count), style.metaLine + textHeight(piece) + (piece.isEmpty ? 0 : style.bubble.dy * 2)) }
+            }
+            for part in made { rows += part }
+            report(Double(end) / Double(max(count, 1)))
+        }
+        return Measured(rows: rows, pictures: pictures, nameHeight: nameHeight)
+    }
+
+    /// The rows of some messages, the first with its day's heading unless the message before had it.
+    private func rows(_ range: Range<Int>, _ pictures: [Int: [Picture]], _ nameHeight: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var lastDay = range.lowerBound > 0 ? dayFormat.string(from: document[range.lowerBound - 1].date) : ""
+        for index in range {
+            autoreleasepool {
+                let item = document[index], day = dayFormat.string(from: item.date)
+                if day != lastDay { rows.append(Row(message: -1, piece: 0, pieces: 1, height: Float(style.dayLine))); lastDay = day }
+                let parts = split(item.body), photos = pictures[index] ?? [], names = document.files(item), first = rows.count
+                func add(_ piece: Int, _ pieces: Int32, _ height: CGFloat) {
+                    rows.append(Row(message: Int32(index), piece: Int32(piece), pieces: pieces, height: Float(height)))
+                }
+                for (part, piece) in parts.enumerated() { add(part, Int32(parts.count), style.metaLine + piece.height + (piece.text.isEmpty ? 0 : style.bubble.dy * 2)) }
                 for (part, photo) in photos.enumerated() { add(part, Row.photo, photo.size.height + Self.pictureGap) }
                 for part in names.indices { add(part, Row.file, nameHeight) }
                 // The space under a message belongs to the last thing in it.
-                if let last = own.popLast() { own.append(Row(message: last.message, piece: last.piece, pieces: last.pieces, height: last.height + Float(style.gap))) }
-                rows += own
+                if rows.count > first, let last = rows.popLast() { rows.append(Row(message: last.message, piece: last.piece, pieces: last.pieces, height: last.height + Float(style.gap))) }
             }
-            if index % 500 == 0 { report(Double(index) / Double(max(document.count, 1))) }
         }
-        return Measured(rows: rows, pictures: pictures, nameHeight: nameHeight)
+        return rows
     }
 
     private func textHeight(_ text: String) -> CGFloat {
@@ -191,10 +213,13 @@ struct TranscriptPDF {
 
     /// A message taller than a page would be cut off at its foot, so it is
     /// split into page-sized pieces, each after the first marked continued.
-    private func pieces(_ text: String) -> [String] {
+    private func pieces(_ text: String) -> [String] { split(text).map(\.text) }
+
+    private func split(_ text: String) -> [(text: String, height: CGFloat)] {
         var rest = Substring(text)
-        var out: [String] = []
-        while textHeight(String(rest)) > style.pieceHeight {
+        var out: [(text: String, height: CGFloat)] = []
+        var tall = textHeight(text)
+        while tall > style.pieceHeight {
             // The most characters that fit, found by halving; text with no
             // spaces (Chinese, Japanese, a long link) splits there too.
             var low = 1, high = rest.count
@@ -207,10 +232,12 @@ struct TranscriptPDF {
                rest.distance(from: rest.startIndex, to: space) > low / 2 {
                 cut = rest.index(after: space)
             }
-            out.append(String(rest[..<cut]))
+            let piece = String(rest[..<cut])
+            out.append((piece, textHeight(piece)))
             rest = rest[cut...]
+            tall = textHeight(String(rest))
         }
-        out.append(String(rest))
+        out.append((String(rest), tall))
         return out
     }
 
@@ -237,7 +264,18 @@ struct TranscriptPDF {
     // MARK: Pages
 
     /// Settled before anything is drawn, so every page can say "of N".
-    func paginate(_ measured: Measured) throws -> Pages {
+    func paginate(_ measured: Measured) throws -> Pages { bind(measured, breaks(measured), try Exporter.digest(document)) }
+
+    /// The first pages of a chat, from its first messages alone. They fall just as they do in the
+    /// whole file; how many there will be, and the SHA-256, are left open.
+    func firstPages(_ most: Int) throws -> Pages? {
+        let measured = try measure(first: most * 80), found = breaks(measured)
+        // The last page may go on with messages that weren't measured.
+        guard found.count > 1, let end = found.last else { return nil }
+        return bind(Measured(rows: Array(measured.rows[..<end]), pictures: measured.pictures, nameHeight: measured.nameHeight), found.dropLast(), ExportDocument.uncounted, isWhole: false)
+    }
+
+    private func breaks(_ measured: Measured) -> [Int] {
         let rows = measured.rows, room = style.bottom - style.margin
         var breaks: [Int] = [0]
         var y = style.margin
@@ -248,13 +286,13 @@ struct TranscriptPDF {
             if y + needed + next > style.bottom { breaks.append(index); y = style.margin + (row.carriesOn ? style.metaLine : 0) }
             y += needed
         }
-        return bind(measured, breaks, try Exporter.digest(document))
+        return breaks
     }
 
     private static let shotsOnPage = 4
 
     /// Puts the pages of messages together with the ones around them, in one file or in several.
-    private func bind(_ measured: Measured, _ breaks: [Int], _ fingerprint: String) -> Pages {
+    private func bind(_ measured: Measured, _ breaks: [Int], _ fingerprint: String, isWhole: Bool = true) -> Pages {
         var shots: [Shot] = [], firstShot: [Int: Int] = [:]
         /// How many photos there are up to the end of each page of messages.
         var shown: [Int] = []
@@ -272,8 +310,8 @@ struct TranscriptPDF {
             }
         }
         func photoPages(_ photos: Range<Int>) -> Int { (photos.count + Self.shotsOnPage - 1) / Self.shotsOnPage }
-        let most = document.options.pagesPerVolume.map { min(max($0, ExportOptions.volumePages.lowerBound), ExportOptions.volumePages.upperBound) } ?? .max
-        let last = document.options.closingPage ? 1 : 0
+        let most = !isWhole ? .max : document.options.pagesPerVolume.map { min(max($0, ExportOptions.volumePages.lowerBound), ExportOptions.volumePages.upperBound) } ?? .max
+        let last = document.options.closingPage && isWhole ? 1 : 0
 
         func bound(covers: Int) -> (sheets: [Sheet], volumes: [Range<Int>]) {
             var parts: [(messages: Range<Int>, photos: Range<Int>)] = []
@@ -302,21 +340,23 @@ struct TranscriptPDF {
             return (sheets, volumes)
         }
         // The cover says how many pages there are, and takes one or more of them itself.
-        var covers = coverPages(.init(pages: breaks.count + 1, volumes: 1), fingerprint: fingerprint).count
+        var covers = coverPages(.init(pages: breaks.count + 1, volumes: 1, isCounted: isWhole), fingerprint: fingerprint).count
         var whole = bound(covers: covers)
         for _ in 0..<4 {
-            let needed = coverPages(.init(pages: whole.sheets.count, volumes: whole.volumes.count), fingerprint: fingerprint).count
+            let needed = coverPages(.init(pages: whole.sheets.count, volumes: whole.volumes.count, isCounted: isWhole), fingerprint: fingerprint).count
             if needed == covers { break }
             covers = needed
             whole = bound(covers: covers)
         }
         var shotPages = [Int](repeating: 0, count: shots.count)
         for (page, sheet) in whole.sheets.enumerated() { if case .photos(let range) = sheet { for shot in range { shotPages[shot] = page } } }
-        return Pages(measured: measured, breaks: breaks, shots: shots, sheets: whole.sheets, volumes: whole.volumes, fingerprint: fingerprint,
+        return Pages(measured: measured, breaks: breaks, shots: shots, sheets: whole.sheets, volumes: whole.volumes, fingerprint: fingerprint, isWhole: isWhole,
                      firstShot: firstShot, shotPages: shotPages)
     }
 
-    func laidOut(_ report: (Double) -> Void = { _ in }) throws -> Pages { try paginate(measure(report)) }
+    func laidOut(_ report: (Double) -> Void = { _ in }) throws -> Pages { 
+        try paginate(document.measurements?.rows(for: document) { try measure(report) } ?? measure(report))
+    }
 
     // MARK: Drawing
 
@@ -643,7 +683,7 @@ struct TranscriptPDF {
                 case .conversation: return "Conversation with \(short(document.record.chat))"
                 case .days: return days
                 case .page:
-                    return (volumes > 1 ? "Volume \(pages.volume(of: page) + 1) of \(volumes) · " : "") + "Page \(page + 1) of \(pages.count)"
+                    return (volumes > 1 ? "Volume \(pages.volume(of: page) + 1) of \(volumes) · " : "") + "Page \(page + 1) of \(pages.isWhole ? String(pages.count) : ExportDocument.uncounted)"
                 case .documentID: return "ID \(ExportDocument.documentID(pages.fingerprint))"
                 }
             }.filter { !$0.isEmpty }.joined(separator: " · ")

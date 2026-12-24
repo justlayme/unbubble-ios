@@ -518,7 +518,7 @@ struct ExportRecord: Sendable {
     var sidesKnown: Bool { oneSided?.hidesSides != true || sides.oneName }
 
     /// Everything needed to read a record from disk, taken on the main actor.
-    struct Source: Sendable {
+    struct Source: Sendable, Equatable {
         let chat: String
         let sides: Sides
         let oneSided: OneSided?
@@ -546,6 +546,7 @@ struct ExportRecord: Sendable {
         try? MessageFile.lines(in: source.attachmentsURL) { line in
             if let item = try? decoder.decode(SavedAttachment.self, from: line) { saved.append(item.named) }
         }
+        try Task.checkCancellation()
         // iPhone can hand over a photo and leave its message out: it gets a row of its own.
         let seconds = Set(messages.map { Int($0.time) })
         let alone = saved.filter { !seconds.contains(Int($0.time)) }
@@ -745,6 +746,7 @@ enum MessageFile {
         while true {
             let piece = try autoreleasepool { try handle.read(upToCount: 1 << 20) } ?? Data()
             if piece.isEmpty { break }
+            try Task.checkCancellation()
             carry.append(piece)
             var start = carry.startIndex
             while let end = carry[start...].firstIndex(of: 0x0A) {

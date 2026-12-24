@@ -56,7 +56,7 @@ final class ExportScreenTests: XCTestCase {
     func testThePreviewIsTheFilesOwnPages() throws {
         for preset in [ExportOptions.Preset.simple, .court, .everything] {
             let document = document(900, ExportOptions().applying(preset))
-            guard case .pages(let data, let shown, let total, 1) = try ExportPreview.make(document) else { return XCTFail("no pages") }
+            guard case .pages(let data, let shown, let total?, 1) = try ExportPreview.make(document) else { return XCTFail("no pages") }
             let preview = try XCTUnwrap(PDFDocument(data: data))
             XCTAssertEqual(preview.pageCount, shown)
             XCTAssertLessThan(shown, total)
@@ -72,6 +72,64 @@ final class ExportScreenTests: XCTestCase {
             if preset == .court { XCTAssertEqual(last, whole.page(at: total - 1)?.string) }
             if preset == .everything { XCTAssertTrue(last?.contains("Checking this record") == true) }
         }
+    }
+
+    /// A long chat shows its first pages while the rest is measured: the very pages it will have,
+    /// but for the numbers nobody knows yet.
+    func testTheFirstPagesComeAtOnce() throws {
+        for layout in ExportOptions.Layout.allCases {
+            var options = ExportOptions().applying(.court)
+            (options.layout, options.pagesPerVolume, options.bates) = (layout, 50, .init(prefix: "S"))
+            var soon: [ExportPreview] = []
+            guard case .pages(let data, _, let total?, _) = try ExportPreview.make(document(4_000, options), soon: { soon.append($0) }) else { return XCTFail("no pages") }
+            guard soon.count == 1, case .pages(let early, let shown, nil, 1) = soon[0] else { return XCTFail("no first pages") }
+            XCTAssertEqual(shown, ExportPreview.firstPages)
+            let first = try XCTUnwrap(PDFDocument(data: early)), whole = try XCTUnwrap(PDFDocument(data: data))
+            func words(_ pdf: PDFDocument, _ page: Int) -> [String] {
+                (pdf.page(at: page)?.string ?? "").components(separatedBy: .newlines).filter { !$0.contains("Page ") && !$0.contains("ID ") && !$0.contains("Volume") }
+            }
+            let cover = first.page(at: 0)?.string ?? ""
+            XCTAssertTrue(cover.contains("\u{2026}"), cover)
+            XCTAssertTrue(cover.contains("4,000") || cover.contains("4000"), "the messages are counted")
+            for page in 1..<shown { XCTAssertEqual(words(first, page), words(whole, page), "\(layout) \(page)") }
+            XCTAssertGreaterThan(total, 50)
+        }
+        var soon = 0
+        _ = try ExportPreview.make(document(900, ExportOptions()), soon: { _ in soon += 1 })
+        XCTAssertEqual(soon, 0, "a short one isn't worth it")
+    }
+
+    /// What can't change how tall a message is measures nothing, and what can does.
+    func testAChatIsMeasuredOnceForEveryWayItLooks() throws {
+        let memory = Measurements(), whole = document(300, ExportOptions()).record
+        var measured = 0, summed = 0
+        func look(_ change: (inout ExportOptions) -> Void) throws {
+            var options = ExportOptions()
+            change(&options)
+            let document = ExportDocument(whole, options: options, measurements: memory), alone = ExportDocument(whole, options: options)
+            let kept = try TranscriptPDF(document).laidOut(), fresh = try TranscriptPDF(alone).laidOut()
+            XCTAssertEqual(kept.breaks, fresh.breaks)
+            XCTAssertEqual(kept.sheets, fresh.sheets)
+            XCTAssertEqual(kept.fingerprint, fresh.fingerprint)
+            _ = try memory.rows(for: document) { measured += 1; return kept.measured }
+            _ = memory.sum(of: document) { summed += 1; return "" }
+            XCTAssertEqual([measured, summed], [0, 0], "both are known by now")
+        }
+        try look { _ in }
+        let plain = ExportDocument(whole, measurements: memory)
+        for change: (inout ExportOptions) -> Void in [{ $0.caseName = "Smith v. Smith" }, { $0.bates = .init(prefix: "S") }, { $0.ink = .blackAndWhite }, { $0.header = [.documentID] }, { $0.closingPage = true }, { $0.pagesPerVolume = 50 }] {
+            var options = ExportOptions()
+            change(&options)
+            XCTAssertTrue(memory.hasRows(for: ExportDocument(whole, options: options)))
+            try look(change)
+        }
+        for change: (inout ExportOptions) -> Void in [{ $0.layout = .bubbles }, { $0.textSize = .large }, { $0.paper = .a4 }, { $0.timeZone = "Asia/Tokyo" }, { $0.attachments = .names }, { $0.days = .init(from: "2020-01-01", to: "2030-01-01") }] {
+            var options = ExportOptions()
+            change(&options)
+            XCTAssertFalse(memory.hasRows(for: ExportDocument(whole, options: options)))
+            try look(change)
+        }
+        XCTAssertFalse(memory.hasRows(for: plain), "only the last few are kept")
     }
 
     func testATablePreview() throws {

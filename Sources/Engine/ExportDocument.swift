@@ -12,6 +12,8 @@ final class ExportDocument: Sendable {
     let log: [ExportLog.Entry]
     /// The app and phone making this file, which need not be the ones that read the chat.
     let maker: ExportLog.Versions?
+    /// What was measured of the same chat before, when somebody keeps it.
+    let measurements: Measurements?
     let people: [Person]
     let counts: Counts
     private let voices: [String: Voice]
@@ -54,11 +56,13 @@ final class ExportDocument: Sendable {
         }
     }
 
-    init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = [], maker: ExportLog.Versions? = nil) {
+    init(_ whole: ExportRecord, options: ExportOptions = ExportOptions(), log: [ExportLog.Entry] = [], maker: ExportLog.Versions? = nil,
+         measurements: Measurements? = nil) {
         let options = options.format == .package ? options.forPackage : options
         self.options = options
         self.log = log
         self.maker = maker
+        self.measurements = measurements
         let zone = options.zone
         self.zone = zone
         var record = whole

@@ -87,6 +87,7 @@ struct RootView: View {
             // What was finished while the page was up.
             case nil: pages.showFinished(engine.maker)
             }
+            if pages.page == nil { engine.endSitting() }
         }) { PageView(page: $0) }
         // Where the bar is on the page, that is at its top.
         .onChange(of: maker?.isBusy) { _, _ in

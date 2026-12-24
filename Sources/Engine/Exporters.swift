@@ -392,9 +392,12 @@ enum Exporter {
 
     /// The SHA-256 of the CSV of the same messages: anyone with that file can check it.
     static func digest(_ document: ExportDocument) throws -> String {
-        var hash = SHA256()
-        try spreadsheet(document) { hash.update(data: $0) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        func work() throws -> String {
+            var hash = SHA256()
+            try spreadsheet(document) { hash.update(data: $0) }
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+        return try document.measurements?.sum(of: document, work) ?? work()
     }
 
     /// The SHA-256 of a finished file.

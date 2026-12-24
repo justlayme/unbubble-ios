@@ -12,7 +12,7 @@ import Foundation
 /// So a label is not the reader's just because it isn't the chat's name. The reader's own
 /// name is learned from their other chats (`OtherChats.readers`), a label left over is
 /// placed by who it answers, and two names that nothing tells apart are asked about.
-struct Sides: Sendable {
+struct Sides: Sendable, Equatable {
     enum Side: String, Codable, Sendable { case me, them, unknown }
     /// How a side is known. Never from iPhone, which doesn't say.
     enum Basis: String, Codable, Sendable, CaseIterable {

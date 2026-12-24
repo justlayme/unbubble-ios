@@ -397,6 +397,42 @@ final class ReadPlanTests: XCTestCase {
         XCTAssertTrue(engine.hasFilesMissing)
     }
 
+    // MARK: The export screen
+
+    /// The chat is read once while the screen is open, and again when something about it changed.
+    func testTheScreenReadsTheChatOnce() async throws {
+        await engine.start()
+        try await run()
+        let file = ExportEngine.folder.appending(path: "messages.jsonl")
+        engine.beginSitting()
+        let first = try await engine.document(ExportOptions())
+        let same = try await engine.document(ExportOptions().usual(.csv))
+        XCTAssertNotNil(first.measurements)
+        XCTAssertTrue(first.measurements === same.measurements)
+        // Many choices in a row: each stops the one before, and the last has its answer.
+        var asked: [Task<ExportPreview, Error>] = []
+        for name in 0..<10 {
+            var options = ExportOptions()
+            options.caseName = "Case \(name)"
+            asked.last?.cancel()
+            asked.append(Task { [engine] in try await engine!.preview(options) })
+        }
+        guard case .pages(_, _, let count?, _) = try await asked[9].value else { return XCTFail("no pages") }
+        XCTAssertGreaterThan(count, 1)
+        engine.addDetail("+1 555 010 2000", to: .them, from: .typed)
+        let later = try await engine.document(ExportOptions())
+        XCTAssertFalse(later.measurements === first.measurements)
+        XCTAssertEqual(later.record.details.count, 1)
+        // A file begun from the screen has what it needs, though the screen is gone.
+        engine.make(ExportOptions())
+        engine.endSitting()
+        for _ in 0..<500 where engine.maker.ready == nil && engine.maker.failure == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(engine.maker.failure)
+        let after = try await engine.document(ExportOptions())
+        XCTAssertNil(after.measurements, "nothing is held once the screen is closed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
     // MARK: Files made
 
     func testAFileCancelledAtTheEndWasNeverMade() async throws {

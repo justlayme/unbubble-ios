@@ -3,7 +3,8 @@ import UIKit
 /// The first of a file, made the way the file itself is, to look at before it is made.
 enum ExportPreview: Sendable {
     /// Some of a PDF's pages, and how many it will have. The pages are the PDF's own.
-    case pages(Data, shown: Int, of: Int, volumes: Int)
+    /// Nil while the rest is still being measured.
+    case pages(Data, shown: Int, of: Int?, volumes: Int)
     /// The first rows of a spreadsheet, its headings first, and how many messages it holds.
     case table([[String]], messages: Int)
     case text(String, isCut: Bool)
@@ -22,18 +23,26 @@ enum ExportPreview: Sendable {
         return options
     }
 
-    /// Measuring a long chat takes seconds. Call off the main thread; a cancelled task stops it.
-    static func make(_ document: ExportDocument) throws -> ExportPreview {
+    /// Measuring a long chat takes seconds. `soon` is given its first pages at once, when there is
+    /// a wait for the rest. Call off the main thread; a cancelled task stops it.
+    static func make(_ document: ExportDocument, soon: (ExportPreview) -> Void = { _ in }) throws -> ExportPreview {
         guard document.count > 0 else { throw Exporter.Failure.nothing }
         switch document.options.format {
-        case .pdf, .package: return try pages(document)
+        case .pdf, .package: return try pages(document, soon)
         case .csv, .bundle: return try table(document)
         case .text, .html, .json: return try words(document)
         }
     }
 
-    private static func pages(_ document: ExportDocument) throws -> ExportPreview {
+    /// A chat longer than this keeps somebody waiting.
+    private static let long = 2_000
+
+    private static func pages(_ document: ExportDocument, _ soon: (ExportPreview) -> Void) throws -> ExportPreview {
         let pdf = TranscriptPDF(document)
+        if document.count > long, document.measurements?.hasRows(for: document) != true, let first = try pdf.firstPages(firstPages) {
+            let shown = Array(0..<min(firstPages, first.count))
+            soon(.pages(try drawn(shown, of: first, pdf), shown: shown.count, of: nil, volumes: 1))
+        }
         let pages = try pdf.laidOut { _ in }
         // The first pages, then the first with photos after the messages and the last one, when
         // they are further on: somebody who has just asked for either wants to see it.
@@ -41,6 +50,10 @@ enum ExportPreview: Sendable {
         for index in [pages.sheets.firstIndex { if case .photos = $0 { true } else { false } }, pages.sheets.firstIndex(of: .closing)].compactMap({ $0 }) where !chosen.contains(index) {
             chosen.append(index)
         }
+        return .pages(try drawn(chosen, of: pages, pdf), shown: chosen.count, of: pages.count, volumes: pages.volumes.count)
+    }
+
+    private static func drawn(_ chosen: [Int], of pages: TranscriptPDF.Pages, _ pdf: TranscriptPDF) throws -> Data {
         let data = UIGraphicsPDFRenderer(bounds: pdf.style.page).pdfData { context in
             PDFText.$shapes.withValue(PDFText.Shapes()) {
                 for page in chosen where !Task.isCancelled {
@@ -52,7 +65,7 @@ enum ExportPreview: Sendable {
             }
         }
         try Task.checkCancellation()
-        return .pages(data, shown: chosen.count, of: pages.count, volumes: pages.volumes.count)
+        return data
     }
 
     private struct Enough: Error {}
