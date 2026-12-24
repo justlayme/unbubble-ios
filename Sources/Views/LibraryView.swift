@@ -101,7 +101,7 @@ struct ChatList<Head: View, Tail: View>: View {
             block {
                 if Head.self != EmptyView.self { head }
                 UndoDelete()
-                if style != .page { Text("Saved chats").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("library") }
+                if !library.entries.isEmpty { heading }
                 if !library.entries.isEmpty { SearchFields(query: $query, prompt: "Search your chats") }
                 if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
                 if query.isEmpty { choices }
@@ -162,6 +162,19 @@ struct ChatList<Head: View, Tail: View>: View {
 
     // MARK: The list
 
+    /// Picking is beside the heading, so that on a small phone the first chat is in sight.
+    private var heading: some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return layout {
+            Text(style == .page ? (library.entries.count == 1 ? "1 chat" : "\(library.entries.count.formatted()) chats") : "Saved chats")
+                .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("library")
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            if picked == nil, query.isEmpty, shown.count > 1 {
+                Button { picked = [] } label: { FootnoteLabel(text: "Pick several") }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.signal)
+            }
+        }
+    }
+
     /// What is over the chats: which are shown, in what order, and picking several.
     @ViewBuilder private var choices: some View {
         @Bindable var library = library
@@ -177,13 +190,12 @@ struct ChatList<Head: View, Tail: View>: View {
                     ChoiceRow(title: "Sort by", values: [(.latest, "Newest message"), (.name, "Name"), (.added, "Date added"), (.messages, "Most messages")], value: $library.order)
                 }
             }
-            if picked != nil || shown.count > 1 || isInFolder {
+            if picked != nil || isInFolder {
                 HStack {
                     if picked != nil {
                         QuietButton(title: chosen.count == shown.count ? "Pick none" : "Pick all") { picked = chosen.count == shown.count ? [] : Set(shown.map(\.id)) }
                         QuietButton(title: "Done picking") { picked = nil }
                     } else {
-                        if shown.count > 1 { QuietButton(title: "Pick several") { picked = [] } }
                         if case .folder(let folder) = place { folderMenu(folder) }
                     }
                 }
