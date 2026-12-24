@@ -2044,6 +2044,82 @@ final class ExportEngine {
         Self.write(madeFiles, madeURL)
     }
 
+    // MARK: What is made beside the usual files
+
+    /// The numbers of the chat, or of what a file may hold of it, worked out off the main thread.
+    func statistics(asFile: Bool = false) async throws -> ChatStatistics {
+        let record = asFile ? try await record() : try await whole()
+        let work = Task.detached(priority: .userInitiated) { try ChatStatistics(record) }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// What the statistics are to be made as.
+    enum StatisticsForm: Sendable, Equatable { case pdf, picture(StatisticsPage.Shape) }
+
+    /// The statistics as they may be shown to others: of the messages without what was redacted,
+    /// and with nobody named unless `isNamed`.
+    func statisticsPage(isNamed: Bool, showsEmoji: Bool) async throws -> (page: StatisticsPage, document: ExportDocument) {
+        var options = ExportOptions()
+        options.usesOwnNames = hasOwnNames
+        let document = try await document(options), statistics = try await statistics(asFile: true)
+        try Task.checkCancellation()
+        let names = isNamed ? (me: document.people.first { $0.side == .me }?.name ?? "Me", them: document.people.first { $0.side == .them }?.name ?? document.record.chat) : nil
+        return (StatisticsPage(statistics: statistics, names: names, showsEmoji: showsEmoji, isRedacted: document.record.redactor != nil), document)
+    }
+
+    func statisticsFile(_ form: StatisticsForm, isNamed: Bool, showsEmoji: Bool) async throws -> ExportFile {
+        let (page, document) = try await statisticsPage(isNamed: isNamed, showsEmoji: showsEmoji), place = Exporter.place
+        return try await Task.detached(priority: .userInitiated) {
+            try Exporter.$place.withValue(place) {
+                let file = switch form {
+                case .pdf: try page.file()
+                case .picture(let shape): try page.file(shape)
+                }
+                return try Self.told(file, as: form == .pdf ? "statistics, PDF" : "statistics, picture", document)
+            }
+        }.value
+    }
+
+    /// The photos and files in one zip, or those of them that are picked.
+    func galleryFile(only: Set<String>? = nil, named what: String, progress: @escaping @Sendable (Double) -> Void) async throws -> ExportFile {
+        var options = ExportOptions()
+        options.usesOwnNames = hasOwnNames
+        let document = try await document(options), place = Exporter.place
+        let work = Task.detached(priority: .userInitiated) {
+            try Exporter.$place.withValue(place) {
+                let made = try Gallery.zip(document, only: only, named: what, progress: progress)
+                var file = try Self.told(ExportFile(url: made.url), as: "photos and files, zip", document)
+                file.photos = .init(added: made.packed.added, missing: made.packed.missing)
+                return file
+            }
+        }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// The people of this chat, or of every saved one that can be read, as a file.
+    func peopleFile(_ kind: PeopleFiles.Kind, ofAll: Bool) async throws -> ExportFile {
+        save()
+        let chats = library.entries.filter { ofAll ? !$0.isShut : $0.id == id }.map { (library.folder($0.id), $0.about, $0.title) }, place = Exporter.place
+        return try await Task.detached(priority: .userInitiated) {
+            try Exporter.$place.withValue(place) { try PeopleFiles(chats.flatMap { try PeopleFiles.people(in: $0.0, about: $0.1, title: $0.2) }).file(kind) }
+        }.value
+    }
+
+    /// With what the log is to say of it once it is handed over.
+    nonisolated private static func told(_ file: ExportFile, as format: String, _ document: ExportDocument) throws -> ExportFile {
+        var file = file, options = ExportOptions()
+        options.usesOwnNames = document.options.usesOwnNames
+        file.made = .init(format: format, bytes: file.bytes, sha256: try Exporter.fingerprint(of: file.url), messages: document.count, first: 1, last: document.count,
+                          options: options, redactions: document.record.redactor?.revision, redacted: document.record.redactor == nil ? nil : document.counts.redacted)
+        return file
+    }
+
+    /// Makes one of these on a page of its own, and writes it down in the log once it is there.
+    func make(_ title: String, in maker: FileMaker, _ write: @escaping @Sendable (@escaping @Sendable (Double) -> Void) async throws -> ExportFile) {
+        let export = export
+        maker.make(title, commit: { [weak self] in self?.wrote($0, of: export) }, write)
+    }
+
     // MARK: Names, notes and marks
 
     /// The same for any saved chat, open or not.
