@@ -200,6 +200,7 @@ final class ExportLog {
                 let file = entry.file
                 what = "Made a file (\(file?.format ?? ""))" + (entry.versions.map { " with Unbubble \($0.app) (\($0.build))" } ?? "") + ": \(file?.messages ?? 0) messages"
                     + (file?.days.map { ", \($0.from) to \($0.to)" } ?? "") + (file?.redacted.map { ", \($0) places redacted" } ?? "")
+                    + (file?.options.showsRedacted == true ? ", with nothing left out, by choice of the person exporting" : "") + (file?.options.usesOwnNames == true ? ", with names given by the person exporting" : "")
                     + (file?.isWithheld == true ? ". Its size and SHA-256 are left out here, because it was not made with the redactions this file has" : ", \(file?.bytes ?? 0) bytes, SHA-256 \(file?.sha256 ?? "")")
                     + (file?.manifest.map { ". SHA-256 of its \(file?.list ?? Exporter.PackageName.list) \($0)" } ?? "")
             case .detailAdded: what = "The person exporting added a contact detail: \(note)"

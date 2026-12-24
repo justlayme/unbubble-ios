@@ -551,6 +551,9 @@ struct ExportRecord: Sendable {
     var ownNames: [String: String] = [:]
     /// What was left out of everything here, by the reader's choice. Nil when nothing was.
     var redactor: Redactor?
+    /// Something in the chat is redacted, and the reader asked for a copy with all of it.
+    var isUncut = false
+    var hasOwnNames: Bool { !title.isEmpty || !ownNames.isEmpty }
     var waiting: ExportedMessage.Unsent { .init(readAt: (readAt ?? Date()).timeIntervalSince1970, keys: unsent) }
     /// How many messages the whole read holds, the ones not sent yet among them.
     var whole: Int?
@@ -597,6 +600,7 @@ struct ExportRecord: Sendable {
         var title = ""
         var ownNames: [String: String] = [:]
         var redactor: Redactor?
+        var isUncut = false
     }
 
     /// Reads the stored messages a line at a time, oldest first. Call off the main thread.
@@ -650,6 +654,7 @@ struct ExportRecord: Sendable {
         record.phoneZones = source.phoneZones
         record.unsent = Set(pending.map(Marks.key))
         record.firstReadAt = source.firstReadAt
+        record.isUncut = source.isUncut
         (record.title, record.ownNames) = (source.title, source.ownNames)
         if let redactor = source.redactor { record.leaveOut(redactor, relabeled) }
         record.whole = messages.count + pending.count

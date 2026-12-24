@@ -20,6 +20,10 @@ struct PeopleView: View {
                     Note("These keep the name \(deviceName) gave them, and are marked Unknown.")
                 }
             }
+            if engine.hasOwnNames {
+                @Bindable var engine = engine
+                SwitchRow(title: "Use your own names in files", detail: "Files with a first page say what Messages calls them. A spreadsheet keeps to the names from Messages.", isOn: $engine.options.usesOwnNames)
+            }
             Note("Numbers and emails are printed when a file is set to show them: every file made for court does. They change no message, and stay on this \(deviceName) with this export.")
         }
     }
@@ -38,6 +42,7 @@ private struct PersonCard: View {
     @Environment(ExportEngine.self) private var engine
     let side: Sides.Side
     @State private var typed = ""
+    @State private var name = ""
     @State private var picksContact = false
     @State private var said: (text: String, isGood: Bool)?
     @FocusState private var isTyping: Bool
@@ -57,6 +62,14 @@ private struct PersonCard: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)
+            }
+            if !names.isEmpty {
+                TextField(side == .me ? "Your own name for you" : "Your own name for them", text: $name)
+                    .submitLabel(.done).fieldBox()
+                    .onSubmit { rename() }
+                    .onAppear { name = engine.ownName(of: side) ?? "" }
+                    .accessibilityIdentifier(side == .me ? "my-name" : "their-name")
+                if ChatLibrary.tidy(name) != engine.ownName(of: side) ?? "" { SecondaryButton(title: name.isEmpty ? "Take the name off" : "Use this name") { rename() } }
             }
             if !details.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
@@ -80,6 +93,13 @@ private struct PersonCard: View {
             Note("Apple's own picker opens. Unbubble gets the one number or email you tap, and never sees the rest of your contacts.")
         }
         .accessibilityElement(children: .contain)
+    }
+
+    private func rename() {
+        guard ChatLibrary.tidy(name) != engine.ownName(of: side) ?? "" else { return }
+        guard engine.name(side, name) else { return say("That could not be kept. Try again with the \(deviceName) unlocked.", false) }
+        name = engine.ownName(of: side) ?? ""
+        say(name.isEmpty ? "Taken off. The name from Messages is used." : "Kept. The name from Messages stays with every message.", true)
     }
 
     private func words(_ basis: Sides.Basis) -> String {

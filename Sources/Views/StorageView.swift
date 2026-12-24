@@ -5,6 +5,7 @@ struct StorageView: View {
     @Environment(ExportEngine.self) private var engine
     @Environment(NotesEngine.self) private var notes
     @State private var use: StorageUse?
+    @State private var chats: [String: StorageUse.Chat] = [:]
 
     var body: some View {
         SheetPage(title: "Storage") {
@@ -17,13 +18,13 @@ struct StorageView: View {
             if let use {
                 VStack(alignment: .leading, spacing: 0) {
                     Seam()
-                    part("Messages", use.messages, engine.hasExport ? "\(engine.countText) with \(engine.chatName), and the log of how they were read." : "No chat has been read.",
+                    part("Messages", use.messages, "\(engine.library.entries.isEmpty ? "No chat has been read." : engine.library.entries.count == 1 ? "1 saved chat" : "\(engine.library.entries.count.formatted()) saved chats")\(engine.library.entries.isEmpty ? "" : ", with the log of how each was read, your notes, bookmarks and redactions.")",
                          "Delete the whole export", isShown: engine.hasExport, what: engine.countText,
-                         note: "Its photos and files, and every file made from it, go with it. Nothing in Messages changes.") {
+                         note: "This is the chat with \(engine.chatName), which is open now. Its photos and files, and every file made from it, go with it. Nothing in Messages changes.") {
                         engine.clear()
                         engine.reach = .everything
                     }
-                    part("Photos and files", use.photos, engine.savedFiles == 0 ? "None have been saved." : "\(engine.savedFiles.formatted()) saved with this chat.",
+                    part("Photos and files", use.photos, use.photos == 0 ? "None have been saved." : engine.savedFiles == 0 ? "Saved with your chats." : "\(engine.savedFiles.formatted()) saved with \(engine.chatName).",
                          "Delete the photos and files", isShown: engine.savedFiles > 0 && engine.phase == .finished, what: engine.savedFiles == 1 ? "1 photo or file" : "\(engine.savedFiles.formatted()) photos and files",
                          note: "The messages stay. Unbubble can go back for the photos later, if they are still in Messages.") { engine.deleteFiles() }
                     part("Files you made", use.files, "PDFs, spreadsheets and packages that are still in the app. Copies you saved or shared stay where they are.",
@@ -33,8 +34,13 @@ struct StorageView: View {
                          "Delete the notes export", isShown: notes.hasExport, what: notes.countText, note: "Nothing in the Notes app changes.") { notes.clear() }
                     part("Exhibit list", use.exhibits, engine.exhibits.entries.isEmpty ? "It is empty." : "It lists \(engine.exhibits.entries.count.formatted()) \(engine.exhibits.entries.count == 1 ? "file" : "files"), and holds none of them.",
                          "Delete the exhibit list", isShown: use.exhibits > 0, what: "the exhibit list", note: "The files on it are not touched.") { engine.exhibits.clear() }
+                    part("Search", use.search, "The words of your chats, in order, so they can be found.", "Delete the search index", isShown: use.search > 0, what: "the search index",
+                         note: "Your chats stay. It is made again the next time you search.") {
+                        Task { await engine.library.index.reset(); await count() }
+                    }
                 }
                 .disabled(isBusy)
+                if engine.library.entries.count > 1 { eachChat.disabled(isBusy) }
                 if isBusy { Note("Nothing can be deleted while Unbubble is reading or making a file.") }
             } else {
                 ProgressView().tint(Theme.signal).accessibilityLabel("Counting")
@@ -47,7 +53,32 @@ struct StorageView: View {
         engine.maker.isBusy || notes.maker.isBusy || [.opening, .reading].contains(engine.phase) || [.opening, .reading].contains(notes.phase)
     }
 
-    private func count() async { use = await Task.detached(priority: .userInitiated) { StorageUse.measure() }.value }
+    private func count() async {
+        let folders = engine.library.entries.map { ($0.id, engine.library.folder($0.id)) }
+        (use, chats) = await Task.detached(priority: .userInitiated) {
+            (StorageUse.measure(), Dictionary(uniqueKeysWithValues: folders.map { ($0.0, StorageUse.Chat($0.1)) }))
+        }.value
+    }
+
+    /// The largest first: that is what somebody short of room is looking for.
+    private var eachChat: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SmallLabel(text: "Each chat").accessibilityAddTraits(.isHeader).padding(.bottom, 10)
+            Seam()
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(engine.library.entries.sorted { (chats[$0.id]?.total ?? 0, $1.id) > (chats[$1.id]?.total ?? 0, $0.id) }) { entry in
+                    let size = chats[entry.id]
+                    part(entry.title, size?.total ?? 0, "Messages \(StorageUse.words(size?.messages ?? 0)), photos and files \(StorageUse.words(size?.photos ?? 0)).",
+                         "Delete this chat", isShown: true, what: "\(entry.summary.messages.formatted()) messages with \(entry.title)",
+                         note: "Its photos and files go with it. Nothing in Messages changes.") {
+                        engine.delete(entry.id)
+                        // Here the room is wanted now.
+                        engine.library.finishDelete()
+                    }
+                }
+            }
+        }
+    }
 
     private func part(_ title: String, _ bytes: Int, _ detail: String, _ delete: String, isShown: Bool, what: String, note: String, _ action: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {

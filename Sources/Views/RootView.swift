@@ -31,9 +31,45 @@ struct RootView: View {
     /// in a window. Read out here: inside the scroll view the system reports no corner at all.
     @State private var windowButtons: CGFloat = 0
     @State private var scroll = ScrollPosition(edge: .top)
+    @State private var width: CGFloat = 0
+
+    /// A wide iPad window has room for the saved chats beside the one that is open.
+    private var showsChats: Bool { width >= 1_000 && !textSize.isAccessibilitySize && source == .messages && !engine.library.entries.isEmpty }
 
     var body: some View {
         @Bindable var pages = pages
+        HStack(spacing: 0) {
+            if showsChats {
+                ScrollView { ChatList().padding(18).padding(.top, max(0, windowButtons)) }
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(width: 340)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Saved chats")
+                Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea()
+            }
+            main
+        }
+        .background(Theme.ground.ignoresSafeArea())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { footInset = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top } action: { windowButtons = $0 }
+        .foregroundStyle(Theme.ink)
+        .shares(engine.maker)
+        .shares(notes.maker)
+        .sheet(item: $pages.page, onDismiss: {
+            let order = pages.order
+            pages.order = nil
+            switch order {
+            case .make(let options, let handOff): engine.make(options, for: handOff)
+            case .fetchPhotos: Task { await engine.fetchChosenFiles() }
+            // What was finished while the page was up.
+            case nil: pages.showFinished(engine.maker)
+            }
+            if pages.page == nil { engine.endSitting() }
+        }) { PageView(page: $0) }
+    }
+
+    private var main: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
             ScrollView {
@@ -73,22 +109,6 @@ struct RootView: View {
             .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { footInset = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top } action: { windowButtons = $0 }
-        .foregroundStyle(Theme.ink)
-        .shares(engine.maker)
-        .shares(notes.maker)
-        .sheet(item: $pages.page, onDismiss: {
-            let order = pages.order
-            pages.order = nil
-            switch order {
-            case .make(let options, let handOff): engine.make(options, for: handOff)
-            case .fetchPhotos: Task { await engine.fetchChosenFiles() }
-            // What was finished while the page was up.
-            case nil: pages.showFinished(engine.maker)
-            }
-            if pages.page == nil { engine.endSitting() }
-        }) { PageView(page: $0) }
         // Where the bar is on the page, that is at its top.
         .onChange(of: maker?.isBusy) { _, _ in
             if maker != nil, !FileBar.isPinned(textSize) { scroll.scrollTo(edge: .top) }
@@ -96,7 +116,7 @@ struct RootView: View {
         // A new screen (home, reading, finished) starts at its top, wherever the last one was
         // scrolled to: deleting an export at the foot of the page left the first screen halfway
         // down. VoiceOver's focus moves there too, and a line that appears in orange is read out.
-        .onChange(of: screen) { _, _ in
+        .onChange(of: "\(screen) \(engine.id)") { _, _ in
             scroll.scrollTo(edge: .top)
             AccessibilityNotification.ScreenChanged(nil).post()
         }
@@ -209,6 +229,7 @@ private struct HomeView: View {
     @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
+        UndoDelete()
         PixelMark(alive: true).frame(height: 132).frame(maxWidth: .infinity).padding(.top, 6)
         Text("Get your messages out of their bubbles.")
             .modifier(ScaledFont(38, weight: .semibold, relativeTo: .largeTitle)).tracking(-0.7)
@@ -219,6 +240,7 @@ private struct HomeView: View {
         Text("Open source, with no subscription, no account and no tracking.")
             .fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
+        SavedChatsLink()
         if canExportOnThisIOS { steps } else { needsUpdate }
     }
 
@@ -312,7 +334,7 @@ private struct ReadingView: View {
             Figures(items: [("Stretches left", max(pass.windows.count - pass.index, 0).formatted()),
                             ("Saved so far", pass.bytes.formatted(.byteCount(style: .file)))])
         } else if count > 0 {
-            if engine.progress.floorMs != nil {
+            if engine.progress.floorMs != nil || engine.progress.update?.isUnderWay == true {
                 VStack(alignment: .leading, spacing: 8) {
                     ProgressView(value: engine.progress.fraction).tint(Theme.signal).accessibilityLabel(title)
                     if let left = engine.timeLeft, engine.phase == .reading { Note(words(left)) }
@@ -345,12 +367,19 @@ private struct ReadingView: View {
             QuietButton(title: "Stop and keep these") { engine.stopFiles() }
         } else {
             if engine.hasExport {
-                QuietButton(title: "Finish with these \(engine.messageCount.formatted())") { engine.finishNow() }
+                QuietButton(title: engine.progress.isKept ? "Stop and keep the chat" : "Finish with these \(engine.messageCount.formatted())") { engine.finishNow() }
+                if engine.phase == .paused {
+                    QuietButton(title: "Leave it for later") { engine.close() }
+                        .accessibilityHint("Goes to the first screen. This chat waits under Saved chats.")
+                }
             } else if engine.phase == .paused {
                 AddAgainButton(title: "Add the Shortcut again", shortcut: ExportEngine.shortcutName) { Task { await engine.addShortcut() } }
             }
-            DeleteButton(title: engine.hasExport ? "Cancel and delete" : "Cancel",
-                         what: engine.hasExport ? engine.countText : nil) { engine.clear() }
+            // A chat that was finished before is not a read to be cancelled.
+            if !engine.progress.isKept {
+                DeleteButton(title: engine.hasExport ? "Cancel and delete" : "Cancel",
+                             what: engine.hasExport ? engine.countText : nil) { engine.clear() }
+            }
         }
     }
 
@@ -371,6 +400,7 @@ private struct ReadingView: View {
         case .paused: "Paused"
         default:
             if pass != nil { "Saving photos and files" }
+            else if engine.progress.update != nil { "Looking for newer messages" }
             else if engine.progress.secondLook != nil { "Trying the skipped parts" }
             else if engine.progress.chat.isEmpty { "Reading your messages" }
             else { "Reading \(engine.progress.chat)" }
@@ -390,7 +420,7 @@ private struct ReadingView: View {
             : !hasStarted ? "Shortcuts hasn't sent anything yet. If \(deviceName) is asking you something there, answer it and tap Always Allow. Otherwise start the run again."
             : pass != nil ? "Nothing is lost. Every file so far is saved on this \(deviceName). Resume to carry on from there, or keep what you have."
             : "Nothing is lost. Everything so far is saved on this \(deviceName). Resume to carry on from there, or finish with what you have."
-        default: (engine.progress.stopMs == nil ? "" : engine.progress.secondLook != nil ? "Going back for the skipped parts. " : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
+        default: (engine.progress.update != nil ? "Reading what has come since the last time. What is saved stays as it is. " : engine.progress.stopMs == nil ? "" : engine.progress.secondLook != nil ? "Going back for the skipped parts. " : "Going back over the chat for messages under \(engine.progress.also.formatted()). ")
             + "Keep this screen open, unlocked and plugged in: Unbubble finishes by itself. Shortcuts may flash up now and then, then brings you back. Your messages stay on this \(deviceName)."
         }
     }
@@ -414,7 +444,7 @@ private struct FinishedView: View {
         Wordmark()
         if engine.hasExport {
             VStack(alignment: .leading, spacing: 8) {
-                SmallLabel(text: engine.progress.chat, color: Theme.signal)
+                SmallLabel(text: engine.title, color: Theme.signal)
                     .accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 8) {
                     PixelText(text: engine.messageCount.formatted())
@@ -426,6 +456,8 @@ private struct FinishedView: View {
                 .accessibilityElement(children: .combine)
             }
             HistoryGrid(days: engine.progress.days)
+            if let line = engine.readNote { Note(line).accessibilityIdentifier("read-note") }
+            marks
             checks
             // The reader's own dates (review, 2026-11-11: "declare the start and end date").
             DatesChoice()
@@ -501,6 +533,13 @@ private struct FinishedView: View {
             FloorCard()
             VStack(spacing: 0) {
                 Seam()
+                LinkRow(title: "Read and search this chat", detail: "Every message on this \(deviceName), with your bookmarks. You can also leave out what a file should not show.") { pages.page = .reader(nil) }
+                Seam()
+                LinkRow(title: "Read newer messages", detail: "Adds what has come since\(engine.progress.readAt.map { " " + Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted) } ?? " the last time") to this same chat.") { Task { await engine.readNewer() } }
+                    .disabled(engine.maker.isBusy)
+                Seam()
+                LinkRow(title: "Name, note and folder", detail: engine.library[engine.id]?.about.note.isEmpty == false ? engine.library[engine.id]!.about.note : "What you call this chat, and where you keep it.") { pages.page = .about(engine.id) }
+                Seam()
                 LinkRow(title: "People", detail: people) { pages.page = .people }
                 Seam()
                 LinkRow(title: "Exhibit list", detail: "Files that go together, with their letters, dates and pages.") { pages.page = .exhibits }
@@ -519,7 +558,12 @@ private struct FinishedView: View {
                 Note("Read from this \(deviceName) on \(Date(timeIntervalSince1970: read).formatted(date: .abbreviated, time: .shortened)).")
             }
             CheckButton()
-            DeleteButton(title: "Delete this export and start over", what: engine.countText) { engine.clear() }
+            QuietButton(title: "Export another chat") { engine.close() }
+                .accessibilityHint("This one stays under Saved chats.")
+                .disabled(engine.maker.isBusy)
+            SavedChatsLink()
+            DeleteButton(title: "Delete this export and start over", what: engine.countText) { engine.delete(engine.id) }
+                .disabled(engine.maker.isBusy)
         } else {
             Text("No messages came through").font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
@@ -531,6 +575,21 @@ private struct FinishedView: View {
             if !engine.lookalikes.isEmpty { LookalikesCard() }
             if let edge = engine.historyEdge { HistoryEdgeCard(edge: edge) }
             PrimaryButton(title: "Start again") { engine.clear() }
+        }
+    }
+
+    /// What files leave out, said before one is made.
+    @ViewBuilder private var marks: some View {
+        let count = engine.marks.marks.redactions.count
+        if engine.marks.isShut {
+            Text("Your bookmarks and what you redacted can't be read just now, so no file is made. Keep this \(deviceName) unlocked and open the chat again.")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        } else if count > 0 {
+            VStack(spacing: 0) {
+                Seam()
+                LinkRow(title: "Redactions", detail: "\(count == 1 ? "1 redaction" : "\(count.formatted()) redactions"). Every file made from here on leaves out what you marked, and says so.") { pages.page = .redactions }
+                Seam()
+            }
         }
     }
 

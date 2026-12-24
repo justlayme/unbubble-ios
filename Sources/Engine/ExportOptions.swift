@@ -299,7 +299,7 @@ struct ExportOptions: Codable, Equatable, Sendable {
     /// a format gives, whatever was chosen for a file made another way.
     func usual(_ format: Format) -> ExportOptions {
         var options = applying(.simple).forAnyChat
-        (options.format, options.days) = (format, days)
+        (options.format, options.days, options.usesOwnNames) = (format, days, usesOwnNames)
         return options
     }
 

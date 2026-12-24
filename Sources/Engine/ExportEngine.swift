@@ -393,7 +393,11 @@ final class ExportEngine {
     }
 
     /// The list says how far this chat has got.
-    private func note() { if isSaved { library.update(id, with: progress, files: savedFiles, isSaved: true) } }
+    private func note() {
+        guard isSaved else { return }
+        library.update(id, with: progress, files: savedFiles, isSaved: true)
+        library.followIndex()
+    }
 
     /// A second copy of a saved chat, this one or another.
     func duplicate(_ id: String) throws -> String {
@@ -1871,7 +1875,8 @@ final class ExportEngine {
                                    phoneZones: progress.zones.compactMap(TimeZone.init(identifier:)),
                                    unsent: progress.unsent, firstReadAt: progress.firstReadAt.map(Date.init(timeIntervalSince1970:)),
                                    title: about?.title ?? "", ownNames: about?.names ?? [:],
-                                   redactor: options?.showsRedacted == true ? nil : Redactor(marks.marks))
+                                   redactor: options?.showsRedacted == true ? nil : Redactor(marks.marks),
+                                   isUncut: options?.showsRedacted == true && !marks.marks.redactions.isEmpty)
     }
 
     /// The chat as the export screen holds it while it is open: read from disk once, and with
@@ -1970,10 +1975,13 @@ final class ExportEngine {
         file.isWholeChat = options.numbering == .wholeChat
         file.exhibit = Self.exhibit(document, file: file, sha256: sum)
         file.facts = Declaration.facts(document, file: file, sha256: sum)
+        // Without the case it is for, and with what makes it say other than Messages does.
+        var kept = options.forAnyChat
+        (kept.usesOwnNames, kept.showsRedacted) = (options.usesOwnNames && document.record.hasOwnNames, options.showsRedacted && document.record.isUncut)
         file.made = ExportLog.MadeFile(
             format: options.format.rawValue, bytes: (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0,
             sha256: sum, manifest: file.manifest, list: file.list, messages: document.count, first: isEmpty ? nil : document[0].wholeNumber,
-            last: isEmpty ? nil : document[document.count - 1].wholeNumber, days: options.days, options: options.forAnyChat,
+            last: isEmpty ? nil : document[document.count - 1].wholeNumber, days: options.days, options: kept,
             redactions: document.record.redactor?.revision, redacted: document.record.redactor == nil ? nil : document.counts.redacted)
         return file
     }
@@ -2022,13 +2030,30 @@ final class ExportEngine {
 
     // MARK: Names, notes and marks
 
+    /// The same for any saved chat, open or not.
+    @discardableResult
+    func rename(_ title: String, chat: String) -> Bool {
+        guard chat != id else { return rename(title) }
+        guard let entry = library[chat] else { return false }
+        let title = ChatLibrary.tidy(title), new = title == entry.summary.chat ? "" : title
+        guard new != entry.about.title else { return true }
+        guard library.edit(chat, { $0.title = new }) else { return false }
+        ExportLog(url: library.folder(chat).appending(path: "log.jsonl")).add(.init(.renamed, note: Self.renamed(new)))
+        return true
+    }
+
+    private static func renamed(_ title: String) -> String { title.isEmpty ? "took back their own name for this chat" : "gave this chat a name of their own" }
+
+    /// Whether the chats can be gone between: not while one is being read, or a file made.
+    var canSwitch: Bool { canLeave && phase != .opening && phase != .reading }
+
     /// The reader's own name for this chat. Messages' name stays with it. "" takes it back.
     @discardableResult
     func rename(_ title: String) -> Bool {
         let title = ChatLibrary.tidy(title), new = title == progress.chat ? "" : title
         guard new != library[id]?.about.title else { return true }
         guard library.edit(id, { $0.title = new }) else { return false }
-        log.add(.init(.renamed, note: new.isEmpty ? "took back their own name for this chat" : "gave this chat a name of their own"))
+        log.add(.init(.renamed, note: Self.renamed(new)))
         return true
     }
 

@@ -177,8 +177,9 @@ final class WhatIsSaidTests: XCTestCase {
         XCTAssertEqual(Exporter.plainName("Café 👩‍👩‍👧 שלום.jpg"), "Café 👩‍👩‍👧 שלום.jpg", "nothing that shows is touched")
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: ExportEngine.attachmentsFolder, withIntermediateDirectories: true)
-        let time = 1_790_000_000.0, awkward = "2026-09-21 13.33.20 a\tb\u{1}.txt", stored = ExportEngine.attachmentsFolder.appending(path: awkward)
+        // A photo is in its own chat's folder.
+        try FileManager.default.createDirectory(at: folder.appending(path: "attachments"), withIntermediateDirectories: true)
+        let time = 1_790_000_000.0, awkward = "2026-09-21 13.33.20 a\tb\u{1}.txt", stored = folder.appending(path: "attachments/\(awkward)")
         defer { for url in [folder, stored] { try? FileManager.default.removeItem(at: url) } }
         try Data("made up".utf8).write(to: stored)
         let messages = folder.appending(path: "m.jsonl"), files = folder.appending(path: "a.jsonl")

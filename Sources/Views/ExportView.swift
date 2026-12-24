@@ -87,6 +87,8 @@ struct ExportView: View {
         // It is made under the screen that opened this one, where it can be waited for and
         // cancelled while the rest of the app goes on.
         pages.order = .make(options, isForPrinter ? .print : nil)
+        // A copy with everything in it is asked for each time.
+        engine.options.showsRedacted = false
         dismiss()
     }
 
@@ -141,6 +143,16 @@ struct ExportView: View {
             }
             section(.pages, isPaged ? "Pages and numbers" : "What it holds", nil) { holds }
             section(.matter, "Case details", matterNow) { matter }
+            if engine.hasOwnNames || !engine.marks.marks.redactions.isEmpty || engine.marks.isShut {
+                VStack(alignment: .leading, spacing: 0) {
+                    if engine.hasOwnNames {
+                        SwitchRow(title: "Use your own names", detail: "The names you gave this chat and its people. The file says what Messages calls them, and a spreadsheet keeps to those.", isOn: $engine.options.usesOwnNames)
+                    }
+                    if !engine.marks.marks.redactions.isEmpty || engine.marks.isShut {
+                        SwitchRow(title: "Show what is redacted, this once", detail: "A copy with nothing left out. The next file leaves it out again.", isOn: $engine.options.showsRedacted)
+                    }
+                }
+            }
             if engine.options.preset == nil { Note("Your own choices. They are kept for the next file.") }
         }
         .animation(.easeOut(duration: 0.15), value: open)

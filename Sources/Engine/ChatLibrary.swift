@@ -395,6 +395,7 @@ final class ChatLibrary {
         entries.remove(at: index)
         deleted = entry
         if openID == id { open("") }
+        followIndex()
         return true
     }
 
@@ -402,6 +403,7 @@ final class ChatLibrary {
         guard let entry = deleted, (try? FileManager.default.moveItem(at: hidden(entry.id), to: folder(entry.id))) != nil else { return nil }
         deleted = nil
         entries.append(entry)
+        followIndex()
         return entry.id
     }
 
@@ -419,6 +421,12 @@ final class ChatLibrary {
         entries.removeAll { $0.id == id }
         try? FileManager.default.removeItem(at: folder(id))
         if openID == id { open("") }
+        followIndex()
+    }
+
+    /// The words of a chat that is gone leave the index at once, and new ones join it, if there is one.
+    func followIndex() {
+        if FileManager.default.fileExists(atPath: index.url.path) { Task { await refreshIndex() } }
     }
 
     // MARK: Search
@@ -457,6 +465,8 @@ final class ChatLibrary {
     /// Finds messages in the saved chats, archived ones too.
     func search(_ query: SearchIndex.Query, after place: SearchIndex.Place? = nil) async -> SearchIndex.Results {
         let files = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, folder($0.id).appending(path: "messages.jsonl")) })
+        var query = query
+        if query.chats == nil { query.chats = entries.map(\.id) }
         return (try? await index.search(query, files: files, after: place)) ?? .init()
     }
 

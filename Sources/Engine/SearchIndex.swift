@@ -341,6 +341,24 @@ actor SearchIndex {
         return TextFold.merged(parts.map { TextFold.Phrase($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.filter { !$0.units.isEmpty }.flatMap { TextFold.ranges(of: $0, in: mapped) })
     }
 
+    /// A message as a line on a list of results: the words around the first place, and which of
+    /// them were looked for.
+    static func snippet(_ message: String, for text: String, length: Int = 180) -> [(text: String, isFound: Bool)] {
+        let found = ranges(of: text, in: message)
+        var start = message.startIndex
+        if let first = found.first, message.distance(from: start, to: first.lowerBound) > length / 2 { start = message.index(first.lowerBound, offsetBy: -length / 4) }
+        let end = message.index(start, offsetBy: length, limitedBy: message.endIndex) ?? message.endIndex
+        var parts: [(text: String, isFound: Bool)] = start > message.startIndex ? [("…", false)] : [], at = start
+        for range in found where range.lowerBound >= at && range.upperBound <= end {
+            if range.lowerBound > at { parts.append((String(message[at..<range.lowerBound]), false)) }
+            parts.append((String(message[range]), true))
+            at = range.upperBound
+        }
+        if at < end { parts.append((String(message[at..<end]), false)) }
+        if end < message.endIndex { parts.append(("…", false)) }
+        return parts
+    }
+
     // MARK: SQLite
 
     private enum Value { case text(String), number(Int64), real(Double) }
