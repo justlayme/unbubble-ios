@@ -11,24 +11,34 @@ enum ExportSource: String {
 struct SourcePicker: View {
     @Binding var source: ExportSource
 
+    var body: some View { SegmentPicker(title: "What to export", values: [(.messages, "Messages"), (.notes, "Notes")], value: $source) }
+}
+
+/// A few places side by side, one of them chosen.
+struct SegmentPicker<Value: Hashable>: View {
+    let title: String
+    let values: [(value: Value, name: String)]
+    @Binding var value: Value
+
     var body: some View {
         HStack(spacing: 0) {
-            segment(.messages, "Messages")
-            Rectangle().fill(Theme.line).frame(width: 1)
-            segment(.notes, "Notes")
+            ForEach(Array(values.enumerated()), id: \.element.value) { index, item in
+                if index > 0 { Rectangle().fill(Theme.line).frame(width: 1) }
+                segment(item.value, item.name)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .overlay(Rectangle().strokeBorder(Theme.line))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("What to export")
+        .accessibilityLabel(title)
     }
 
-    private func segment(_ value: ExportSource, _ title: String) -> some View {
-        let chosen = source == value
+    private func segment(_ mine: Value, _ name: String) -> some View {
+        let chosen = value == mine
         return Button {
-            withAnimation(.easeOut(duration: 0.15)) { source = value }
+            withAnimation(.easeOut(duration: 0.15)) { value = mine }
         } label: {
-            Text(title.uppercased()).actionFont().kerning(1.4)
+            Text(name.uppercased()).actionFont().kerning(1.4)
                 .foregroundStyle(chosen ? Theme.signal : Theme.soft)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -38,7 +48,7 @@ struct SourcePicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(title)
+        .accessibilityLabel(name)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

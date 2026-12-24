@@ -85,6 +85,8 @@ final class AppLock {
     /// Opens the door. True when it is open.
     @discardableResult
     func unlock() async -> Bool {
+        // Siri can ask while the app is still away.
+        expire()
         guard isLocked else { return true }
         guard doorman.method != nil else {
             // Taking the passcode off the phone takes the passcode, so it was them; and there is
@@ -101,6 +103,9 @@ final class AppLock {
 
     func readNote() { note = nil }
 
+    /// As if it had never been turned on, for the next start.
+    static func forget(_ defaults: UserDefaults = .standard) { [onKey, delayKey].forEach(defaults.removeObject) }
+
     /// The app came to the front, or is about to leave it.
     enum Scene: Sendable { case active, inactive, background }
 
@@ -108,9 +113,7 @@ final class AppLock {
         switch scene {
         case .active:
             isCovered = false
-            guard isOn, !isLocked, let left = leftAt else { return }
-            // One that started, or went on, while the app was away: Shortcuts brings it back.
-            if !isReading(), now().timeIntervalSince(left) >= Double(delay.rawValue) { isLocked = true }
+            expire()
             leftAt = nil
         case .inactive:
             isCovered = isOn
@@ -118,6 +121,12 @@ final class AppLock {
             isCovered = isOn
             if isOn, !isLocked, leftAt == nil { leftAt = now() }
         }
+    }
+
+    /// Shuts the door if the app was away long enough. Not while a read goes on, which Shortcuts
+    /// brings it back for.
+    private func expire() {
+        if isOn, !isLocked, let leftAt, !isReading(), now().timeIntervalSince(leftAt) >= Double(delay.rawValue) { isLocked = true }
     }
 
     /// A read that kept the door open is over. With the app away, its time starts now, and a minute

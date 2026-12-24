@@ -40,8 +40,7 @@ struct RootView: View {
         @Bindable var pages = pages
         HStack(spacing: 0) {
             if showsChats {
-                ScrollView { ChatList().padding(18).padding(.top, max(0, windowButtons)) }
-                    .scrollDismissesKeyboard(.interactively)
+                ChatList(style: .column, top: max(18, windowButtons))
                     .frame(width: 340)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Saved chats")
@@ -51,6 +50,7 @@ struct RootView: View {
         }
         .background(Theme.ground.ignoresSafeArea())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: showsChats, initial: true) { _, isWide in pages.isWide = isWide }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { footInset = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top } action: { windowButtons = $0 }
         .foregroundStyle(Theme.ink)
@@ -60,7 +60,8 @@ struct RootView: View {
             let order = pages.order
             pages.order = nil
             switch order {
-            case .make(let options, let handOff): engine.make(options, for: handOff)
+            case .make(let options, let handOff): pages.make(options, for: handOff, with: engine)
+            case .several(let order): engine.make(order)
             case .fetchPhotos: Task { await engine.fetchChosenFiles() }
             // What was finished while the page was up.
             case nil: pages.showFinished(engine.maker)
@@ -72,42 +73,24 @@ struct RootView: View {
     private var main: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let maker, !FileBar.isPinned(textSize) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            FileBar(maker: maker)
-                            Seam()
+            if showsLibrary {
+                ChatList(style: .home, top: max(14, windowButtons)) { over } tail: { HomeTail() }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+            } else if showsSides {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 14) { tabs; sides }
+                            VStack(spacing: 10) { tabs; sides }
                         }
+                        wrong
                     }
-                    if showsPicker {
-                        SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue }))
-                    }
-                    if let line = errorLine {
-                        Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("error-line")
-                    }
-                    switch source {
-                    case .messages:
-                        switch engine.phase {
-                        case .idle: HomeView()
-                        case .opening, .reading, .paused: ReadingView()
-                        case .finished: FinishedView()
-                        }
-                    case .notes:
-                        switch notes.phase {
-                        case .idle: NotesHomeView()
-                        case .opening, .reading, .paused: NotesReadingView()
-                        case .finished: NotesFinishedView()
-                        }
-                    }
+                        .modifier(Column(top: max(14, windowButtons), bottom: 10))
+                    if case .messages(let message, let visit) = pages.side {
+                        ReaderView(opensAt: message, isBeside: true).id("\(engine.id) \(visit)").safeAreaInset(edge: .bottom, spacing: 0) { bar }
+                    } else { page }
                 }
-                .modifier(Column(top: max(14, windowButtons)))
-            }
-            .scrollPosition($scroll)
-            .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+            } else { page }
         }
         // Where the bar is on the page, that is at its top.
         .onChange(of: maker?.isBusy) { _, _ in
@@ -134,7 +117,70 @@ struct RootView: View {
         }
         .onChange(of: engine.phase) { _, phase in
             if phase == .opening || phase == .reading { sourceName = ExportSource.messages.rawValue }
+            if phase != .finished { pages.side = .files }
         }
+    }
+
+    /// The saved chats are the first screen, once there are any and no column has them.
+    private var showsLibrary: Bool { source == .messages && engine.phase == .idle && !engine.library.entries.isEmpty && !showsChats }
+    private var readsBeside: Bool { if case .messages = pages.side { true } else { false } }
+    /// A finished chat has its files and its messages to go between where the list is beside it. A
+    /// window made narrower meanwhile leaves the reader where they were.
+    private var showsSides: Bool { source == .messages && engine.phase == .finished && engine.hasExport && (showsChats || readsBeside) }
+
+    /// What is over any of the first screens: a file at the largest text, the two tabs, and what went wrong.
+    @ViewBuilder private var over: some View {
+        if let maker, !FileBar.isPinned(textSize) {
+            VStack(alignment: .leading, spacing: 14) {
+                FileBar(maker: maker)
+                Seam()
+            }
+        }
+        if !showsSides {
+            if showsPicker { tabs }
+            wrong
+        }
+    }
+
+    private var tabs: some View { SourcePicker(source: Binding(get: { source }, set: { sourceName = $0.rawValue })) }
+
+    /// The chat beside the list, to make files of or to read.
+    private var sides: some View {
+        SegmentPicker(title: "What to do with this chat", values: [(false, "Make files"), (true, "Read it")], value: Binding(get: { readsBeside }, set: { pages.side = $0 ? .messages(nil, UUID()) : .files }))
+    }
+
+    @ViewBuilder private var wrong: some View {
+        if let line = errorLine {
+            Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("error-line")
+        }
+    }
+
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                over
+                switch source {
+                case .messages:
+                    switch engine.phase {
+                    case .idle: HomeView()
+                    case .opening, .reading, .paused: ReadingView()
+                    case .finished: FinishedView()
+                    }
+                case .notes:
+                    switch notes.phase {
+                    case .idle: NotesHomeView()
+                    case .opening, .reading, .paused: NotesReadingView()
+                    case .finished: NotesFinishedView()
+                    }
+                }
+            }
+            .modifier(Column(top: showsSides ? 10 : max(14, windowButtons)))
+        }
+        .scrollPosition($scroll)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
     }
 
     /// What stays at the foot of the screen: a file being made, or the way to start. At the
@@ -142,7 +188,7 @@ struct RootView: View {
     @ViewBuilder private var bar: some View {
         if let maker {
             if FileBar.isPinned(textSize) { pinned { FileBar(maker: maker) } }
-        } else if textSize.pinsStart {
+        } else if textSize.pinsStart, !(pages.isPicking && showsLibrary) {
             switch source {
             case .messages where engine.phase == .idle && canExportOnThisIOS:
                 pinned { StartBar(title: "Start export", isFirst: engine.opensPageFirst, showsNotice: height != .compact, compactNotice: true) { Task { await engine.start() } } }
@@ -240,7 +286,6 @@ private struct HomeView: View {
         Text("Open source, with no subscription, no account and no tracking.")
             .fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
         SmallLabel(text: "From the makers of The Grey Mirror", color: Theme.signal)
-        SavedChatsLink()
         if canExportOnThisIOS { steps } else { needsUpdate }
     }
 
@@ -287,13 +332,37 @@ private struct HomeView: View {
     }
 }
 
+/// Under the saved chats: what the first screen has besides its start.
+private struct HomeTail: View {
+    @Environment(ExportEngine.self) private var engine
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
+
+    var body: some View {
+        SmallLabel(text: "Another chat").accessibilityAddTraits(.isHeader)
+        if !textSize.pinsStart {
+            StartBar(title: "Start export", isFirst: engine.opensPageFirst) { Task { await engine.start() } }
+        }
+        ReachChoice()
+        if height == .compact, textSize.pinsStart { LoopbackNotice() }
+        if !engine.opensPageFirst {
+            AddAgainButton(title: "Add the Shortcut again", shortcut: ExportEngine.shortcutName) { Task { await engine.addShortcut() } }
+        }
+        CheckButton()
+        HelpLinks()
+    }
+}
+
 /// Where to read more. Opened in Safari: Unbubble itself makes no internet connection.
 struct HelpLinks: View {
     @Environment(Pages.self) private var pages
+    @Environment(ExportEngine.self) private var engine
+    @Environment(NotesEngine.self) private var notes
+    @Environment(AppLock.self) private var lock
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 24) { links }
+            HStack(spacing: 18) { links }
             VStack(alignment: .leading, spacing: 0) { links }
         }
         .font(.footnote).foregroundStyle(Theme.soft)
@@ -301,6 +370,8 @@ struct HelpLinks: View {
 
     @ViewBuilder private var links: some View {
         Button { pages.page = .storage } label: { FootnoteLabel(text: "Storage") }
+        // Before there is anything to lock away, it would only be one more thing to read.
+        if lock.isOn || !engine.library.entries.isEmpty || notes.hasExport { Button { pages.page = .lock } label: { FootnoteLabel(text: "Lock") } }
         Link(destination: URL(string: "https://thegreymirror.com/grey-mirror/unbubble")!) { FootnoteLabel(text: "Help") }
         Link(destination: URL(string: "https://github.com/justlayme/unbubble/blob/main/ios/PRIVACY.md")!) { FootnoteLabel(text: "Privacy") }
         Link(destination: URL(string: "https://github.com/justlayme/unbubble")!) { FootnoteLabel(text: "Source code") }
@@ -507,7 +578,7 @@ private struct FinishedView: View {
                 OptionRow(glyph: .page, title: "See it first, and choose more",
                           detail: "A preview of the pages, with ready-made choices for court or a spreadsheet: case details, page labels, time zone, text size, black and white. Print or copy from there too.") {
                     copied = nil
-                    pages.page = .export
+                    pages.page = .export(nil)
                 }
                 Seam()
             }
@@ -533,7 +604,7 @@ private struct FinishedView: View {
             FloorCard()
             VStack(spacing: 0) {
                 Seam()
-                LinkRow(title: "Read and search this chat", detail: "Every message on this \(deviceName), with your bookmarks. You can also leave out what a file should not show.") { pages.page = .reader(nil) }
+                LinkRow(title: "Read and search this chat", detail: "Every message on this \(deviceName), with your bookmarks. You can also leave out what a file should not show.") { pages.read() }
                 Seam()
                 LinkRow(title: "Photos, files and links", detail: "By kind, to look at, or to take away in one zip.") { pages.page = .gallery }
                 Seam()
@@ -549,6 +620,8 @@ private struct FinishedView: View {
                 LinkRow(title: "Exhibit list", detail: "Files that go together, with their letters, dates and pages.") { pages.page = .exhibits }
                 Seam()
                 LinkRow(title: "Storage", detail: "What Unbubble keeps on this \(deviceName), and how to delete it.") { pages.page = .storage }
+                Seam()
+                LinkRow(title: "Lock", detail: "Ask for Face ID, Touch ID or your passcode when Unbubble is opened.") { pages.page = .lock }
                 Seam()
             }
             if let name = engine.pickedName {
@@ -729,7 +802,7 @@ private struct FinishedView: View {
 
     private func export(_ format: ExportOptions.Format) {
         copied = nil
-        engine.make(usual(format))
+        pages.make(usual(format), with: engine)
     }
 }
 

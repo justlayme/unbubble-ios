@@ -18,8 +18,8 @@ struct RedactionReview: Sendable, Equatable {
     let rows: [Row]
     /// How many messages the file has.
     let count: Int
-    /// Words that were to be left out everywhere and are still in it somewhere. It should always
-    /// be empty: a file is not made while it isn't.
+    /// Words that were to be left out everywhere and are still in it somewhere. Nothing known leaves
+    /// any; if something does, the reader is told before there is a file.
     let still: [String]
     /// How many photos and files stay in. Nobody has looked at what can be seen in them.
     let filesKept: Int

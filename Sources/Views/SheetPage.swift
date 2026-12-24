@@ -7,7 +7,8 @@ import SwiftUI
 final class Pages {
     enum Page: Identifiable {
         case library, reader(Marks.Message?), gallery, statistics, redactions, about(String)
-        case export, people, exhibits, storage, package(ExportFile), check(UUID, URL?)
+        case export(Excerpt?), several(SeveralChats.Order), review(ExportOptions, FileMaker.HandOff?)
+        case people, exhibits, storage, lock, package(ExportFile), check(UUID, URL?)
 
         var id: String {
             switch self {
@@ -18,6 +19,9 @@ final class Pages {
             case .redactions: "redactions"
             case .about(let chat): "about \(chat)"
             case .export: "export"
+            case .several: "several"
+            case .review: "review"
+            case .lock: "lock"
             case .people: "people"
             case .exhibits: "exhibits"
             case .storage: "storage"
@@ -29,8 +33,33 @@ final class Pages {
 
     var page: Page?
     /// What to do once the page has closed, so that a share sheet, or Shortcuts, has somewhere to open.
-    enum Order { case make(ExportOptions, FileMaker.HandOff?), fetchPhotos }
+    enum Order { case make(ExportOptions, FileMaker.HandOff?), several(SeveralChats.Order), fetchPhotos }
     var order: Order?
+
+    /// What the finished chat shows beside the list, where the window has room for both.
+    enum Side: Equatable { case files, messages(Marks.Message?, UUID) }
+    var side = Side.files
+    /// The saved chats are beside the open one, so its messages open there and not over them.
+    var isWide = false
+    /// Chats are being picked in the list that is the first screen, and what to do with them is at its foot.
+    var isPicking = false
+    /// A chat that is read beside the list has a page of its own up, which no other can open over.
+    var isCovered = false
+    /// Counts up to ask that page to close.
+    private(set) var uncovers = 0
+
+    func uncover() { uncovers += 1 }
+
+    /// The messages of the open chat, at one of them if there is one to go to.
+    func read(_ message: Marks.Message? = nil) {
+        if isWide { (side, page) = (.messages(message, UUID()), nil) } else { page = .reader(message) }
+    }
+
+    /// Makes a file. Where something is left out of it, the reader sees what first, once after each
+    /// change to it.
+    func make(_ options: ExportOptions, for handOff: FileMaker.HandOff? = nil, with engine: ExportEngine) {
+        if engine.needsReview(options) { page = .review(options, handOff) } else { engine.make(options, for: handOff) }
+    }
 
     /// Opens the check, on a file another app handed over if there is one. The page takes the
     /// file into its own keeping, and deletes it when it closes.
@@ -56,7 +85,10 @@ struct PageView: View {
         case .statistics: StatisticsView()
         case .redactions: RedactionsView()
         case .about(let chat): AboutChatView(chat: chat)
-        case .export: ExportView()
+        case .export(let excerpt): ExportView(excerpt: excerpt)
+        case .several(let order): SeveralView(order: order)
+        case .review(let options, let handOff): ReviewView(options: options, handOff: handOff)
+        case .lock: LockSettings()
         case .people: PeopleView()
         case .exhibits: ExhibitsView()
         case .storage: StorageView()

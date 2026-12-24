@@ -13,6 +13,10 @@ enum Theme {
     static let dim = contrasting(Color(red: 125 / 255, green: 122 / 255, blue: 114 / 255),
                                  higher: Color(red: 160 / 255, green: 156 / 255, blue: 146 / 255))
     static let signal = Color(red: 34 / 255, green: 211 / 255, blue: 238 / 255)
+    /// Behind white words, which iOS draws on what a swipe uncovers: 6.6:1, 7.3:1 and 8.9:1.
+    static let swipe = Color(red: 0, green: 102 / 255, blue: 120 / 255)
+    static let swipeDelete = Color(red: 168 / 255, green: 32 / 255, blue: 24 / 255)
+    static let swipeQuiet = Color(red: 74 / 255, green: 74 / 255, blue: 72 / 255)
     static let line = contrasting(Color.white.opacity(0.13), higher: Color.white.opacity(0.4))
     static let label = Font.system(size: 11, weight: .semibold, design: .monospaced)
     static let action = Font.system(size: 14, weight: .bold, design: .monospaced)

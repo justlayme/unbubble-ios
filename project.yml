@@ -50,6 +50,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         LSApplicationQueriesSchemes: [shortcuts, greymirror]
         BGTaskSchedulerPermittedIdentifiers: [me.justlay.unbubble.export.*]
+        NSFaceIDUsageDescription: Opens Unbubble when you have turned its lock on. The lock is off until you do.
         # The share sheet offers Save Image for a photo from a chat, and closes the app without this.
         NSPhotoLibraryAddUsageDescription: "Saves a photo or a statistics picture you chose to share in your photo library. Unbubble can't see your photos."
         UILaunchScreen: {}

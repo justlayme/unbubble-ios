@@ -6,7 +6,10 @@ struct ReaderView: View {
     @Environment(ExportEngine.self) private var engine
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(Pages.self) private var pages
     let opensAt: Marks.Message?
+    /// Beside the list of chats, as a part of the main screen, and not a page over it.
+    var isBeside = false
     @State private var reader = ChatReader()
     @State private var failure: String?
     @State private var mode = Mode.chat
@@ -29,32 +32,25 @@ struct ReaderView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if reader.record != nil {
-                    top
-                    ZStack {
-                        // Kept under the other pages, so that the place in it is kept too.
-                        chat.accessibilityHidden(mode != .chat)
-                        if mode == .search { page { search } }
-                        if mode == .bookmarks { page { bookmarks } }
-                    }
-                    if mode == .chat, let find = reader.find { FindBar(find: find, isBusy: isStepping, step: step, list: { mode = .search }, end: { reader.endFind(); query = .init() }) }
-                } else {
-                    page { opening }
+        Group {
+            if isBeside { stage } else {
+                NavigationStack {
+                    stage
+                        .navigationTitle(engine.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                            if reader.count > 0 { ToolbarItem(placement: .topBarLeading) { places } }
+                        }
                 }
-            }
-            .background(Theme.ground.ignoresSafeArea())
-            .foregroundStyle(Theme.ink)
-            .navigationTitle(engine.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                if reader.count > 0 { ToolbarItem(placement: .topBarLeading) { places } }
+                .preferredColorScheme(.dark)
+                .presentationSizing(.page)
             }
         }
-        .preferredColorScheme(.dark)
-        .presentationSizing(.page)
+        // A file opened from Files needs the room that this chat's own pages take up.
+        .onChange(of: up != nil || opened != nil || ask != nil) { _, isUp in if isBeside { pages.isCovered = isUp } }
+        .onChange(of: pages.uncovers) { _, _ in if isBeside { (up, opened, ask) = (nil, nil, nil) } }
+        .onDisappear { if isBeside { pages.isCovered = false } }
         .sheet(item: $up) { up in
             switch up {
             case .details(let index): MessageDetailsView(reader: reader, index: index)
@@ -74,6 +70,25 @@ struct ReaderView: View {
             if !Task.isCancelled { reader.settle() }
         }
         .onChange(of: engine.marks.marks) { _, marks in reader.take(marks) }
+    }
+
+    private var stage: some View {
+        VStack(spacing: 0) {
+            if reader.record != nil {
+                top
+                ZStack {
+                    // Kept under the other pages, so that the place in it is kept too.
+                    chat.accessibilityHidden(mode != .chat)
+                    if mode == .search { page { search } }
+                    if mode == .bookmarks { page { bookmarks } }
+                }
+                if mode == .chat, let find = reader.find { FindBar(find: find, isBusy: isStepping, step: step, list: { mode = .search }, end: { reader.endFind(); query = .init() }) }
+            } else {
+                page { opening }
+            }
+        }
+        .background(Theme.ground.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
     }
 
     // MARK: The chat
@@ -107,6 +122,7 @@ struct ReaderView: View {
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
         return VStack(spacing: 0) {
             layout {
+                if isBeside, reader.count > 0 { places.frame(minHeight: 44) }
                 if mode == .chat {
                     Button { up = .calendar } label: {
                         Text(reader.dayInSight?.start.formatted(date: .abbreviated, time: .omitted) ?? "Pick a day").underline(color: Theme.dim)
@@ -186,6 +202,12 @@ struct ReaderView: View {
         let list = reader.marked.filter { if case .label(let label) = show { $0.bookmark.label == label } else { true } }
         Text(list.count == 1 ? "1 bookmark" : "\(list.count.formatted()) bookmarks").pageHeading()
         if !labels.isEmpty { ChoiceRow(title: "Show", values: [(Show.all, "Every bookmark")] + labels.map { (.label($0), $0) }, value: $show) }
+        if !list.isEmpty {
+            ExcerptButton(title: list.count == 1 ? "Put it in a file" : "Put these in a file") {
+                let label: String = if case .label(let label) = show { label } else { "" }
+                pages.page = .export(Excerpt(bookmarks: list.map(\.bookmark), label: label))
+            }
+        }
         if list.isEmpty { Note("Hold a message and choose Bookmark or Label, and it is listed here. Your files stay as they are.") }
         ForEach(list) { item in
             if let row = reader.row(item.index) {
@@ -207,6 +229,12 @@ struct ReaderView: View {
         else if let results {
             Text(results.total == 0 ? "No messages found" : results.total == 1 ? "1 message" : "\(results.total.formatted()) messages")
                 .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("search-count")
+            if results.total > 0 {
+                ExcerptButton(title: results.total == 1 ? "Put it in a file" : "Put these in a file") {
+                    let asked = here(query), hits = await engine.library.everything(asked)
+                    if here(query) == asked, !hits.isEmpty { pages.page = .export(Excerpt(search: asked, hits: hits)) }
+                }
+            }
             ForEach(Array(results.hits.enumerated()), id: \.element.id) { place, hit in
                 VStack(spacing: 0) {
                     HitRow(message: hit.message, side: hit.side, looked: query.text) {
@@ -265,6 +293,27 @@ struct ReaderView: View {
             await reader.open(try await engine.whole(), marks: engine.marks.marks, at: opensAt)
         } catch is CancellationError {
         } catch { failure = "This chat can't be opened just now: \(error.localizedDescription)" }
+    }
+}
+
+/// Makes a file of some messages only.
+struct ExcerptButton: View {
+    @Environment(ExportEngine.self) private var engine
+    let title: String
+    let action: () async -> Void
+    @State private var isBusy = false
+
+    var body: some View {
+        QuietButton(title: isBusy ? "Collecting them" : title) {
+            isBusy = true
+            Task {
+                await action()
+                isBusy = false
+            }
+        }
+        .disabled(isBusy || engine.maker.isBusy)
+        .accessibilityHint("A file with only these messages, which says that it is an excerpt.")
+        .accessibilityIdentifier("make-excerpt")
     }
 }
 

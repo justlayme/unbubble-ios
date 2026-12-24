@@ -1,8 +1,18 @@
 import SwiftUI
 
-/// Every chat that was read, and a search through all of them.
+/// Every chat that was read, and a search through all of them, as a page over an open chat.
 struct LibraryView: View {
-    var body: some View { SheetPage(title: "Saved chats") { ChatList() } }
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ChatList(style: .page)
+                .navigationTitle("Saved chats")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
 }
 
 /// The way to the other chats, where there are any.
@@ -12,7 +22,7 @@ struct SavedChatsLink: View {
 
     var body: some View {
         let entries = engine.library.entries, others = entries.filter { $0.id != engine.id || !engine.isSaved }
-        if !others.isEmpty {
+        if !others.isEmpty, !pages.isWide {
             VStack(spacing: 0) {
                 Seam()
                 LinkRow(title: "Saved chats", detail: "\(ListFormatter.localizedString(byJoining: engine.library.list().filter { entry in others.contains { $0.id == entry.id } }.prefix(3).map(\.title)))\(others.count > 3 ? " and more" : ""). Open, search and update them.") { pages.page = .library }
@@ -42,9 +52,18 @@ struct UndoDelete: View {
     }
 }
 
-struct ChatList: View {
+/// The saved chats: the first screen once there are any, a column beside the open chat on a wide
+/// iPad, and a page over it anywhere else.
+struct ChatList<Head: View, Tail: View>: View {
+    enum Style { case home, column, page }
+
     @Environment(ExportEngine.self) private var engine
     @Environment(Pages.self) private var pages
+    @Environment(\.dynamicTypeSize) private var textSize
+    let style: Style
+    var top: CGFloat = 14
+    @ViewBuilder let head: Head
+    @ViewBuilder let tail: Tail
     @State private var query = SearchIndex.Query()
     @State private var results: SearchIndex.Results?
     @State private var place = Place.all
@@ -60,6 +79,10 @@ struct ChatList: View {
 
     enum Place: Hashable { case all, folder(ChatLibrary.Folder), archived }
 
+    init(style: Style, top: CGFloat = 14, @ViewBuilder head: () -> Head, @ViewBuilder tail: () -> Tail) {
+        (self.style, self.top, self.head, self.tail) = (style, top, head(), tail())
+    }
+
     private var library: ChatLibrary { engine.library }
 
     private var shown: [ChatLibrary.Entry] {
@@ -70,16 +93,39 @@ struct ChatList: View {
         }
     }
 
+    /// Those of the picked ones that can be seen, in the order they are in.
+    private var chosen: [ChatLibrary.Entry] { shown.filter { picked?.contains($0.id) == true } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            UndoDelete()
-            SearchFields(query: $query, prompt: "Search your chats")
-            if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        List {
+            block {
+                if Head.self != EmptyView.self { head }
+                UndoDelete()
+                if style != .page { Text("Saved chats").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("library") }
+                if !library.entries.isEmpty { SearchFields(query: $query, prompt: "Search your chats") }
+                if let said { Text(said).font(.footnote.weight(.semibold)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+                if query.isEmpty { choices }
+            }
+            .padding(.top, top)
+            .padding(.bottom, 14)
+            .modifier(ListLine(inset: inset, hasSeam: query.isEmpty && !shown.isEmpty))
             if query.isEmpty { chats } else { found }
+            if Tail.self != EmptyView.self, query.isEmpty {
+                block { tail }.padding(.top, 22).modifier(ListLine(inset: inset))
+            }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        // A plain button in a list row answers to a tap anywhere on the row.
+        .buttonStyle(.borderless)
+        .background(Theme.ground.ignoresSafeArea())
         .foregroundStyle(Theme.ink)
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) { if picked != nil, !textSize.isAccessibilitySize { Foot { bulk } } }
         .task(id: query) {
             guard !query.isEmpty else { return results = nil }
+            picked = nil
             // The reader is still typing.
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
@@ -91,12 +137,15 @@ struct ChatList: View {
             if !Task.isCancelled { results = whole }
         }
         .task { library.rescan(); await library.refreshIndex() }
+        .onChange(of: picked != nil) { _, isPicking in if style == .home { pages.isPicking = isPicking } }
+        .onChange(of: place) { _, _ in if picked != nil { picked = [] } }
+        .onDisappear { if style == .home { pages.isPicking = false } }
         .sheet(item: $about) { AboutChatView(chat: $0.id) }
         .confirmationDialog(deleteTitle, isPresented: Binding(get: { asksToDelete != nil }, set: { if !$0 { asksToDelete = nil } }), titleVisibility: .visible, presenting: asksToDelete) { entries in
             Button(deleteTitle, role: .destructive) { delete(entries) }
             Button("Keep", role: .cancel) {}
         } message: { entries in
-            Text("They go from Unbubble only, with their photos and files. Nothing in Messages changes." + (entries.count > 1 ? " Only the last one can be brought back." : " You can undo it until you close Unbubble."))
+            Text("\(entries.count == 1 ? "It goes" : "They go") from Unbubble only, with \(entries.count == 1 ? "its" : "their") photos and files. Nothing in Messages changes. You can undo it until you close Unbubble or delete something else.")
         }
         .alert(renames == nil ? "New folder" : "Rename the folder", isPresented: $asksForFolder) {
             TextField("Name", text: $folderName)
@@ -105,37 +154,63 @@ struct ChatList: View {
         }
     }
 
+    private var inset: CGFloat { style == .column ? 18 : 22 }
+
+    private func block(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 18) { content() }
+    }
+
     // MARK: The list
 
-    @ViewBuilder private var chats: some View {
+    /// What is over the chats: which are shown, in what order, and picking several.
+    @ViewBuilder private var choices: some View {
         @Bindable var library = library
         if library.entries.isEmpty {
             Text("No saved chats yet").pageHeading()
             Note("Every chat you export stays here until you delete it.")
         } else {
-            VStack(spacing: 0) {
-                Seam()
-                ChoiceRow(title: "Show", values: [(Place.all, "All chats")] + library.folders.map { (.folder($0), $0.name) } + [(.archived, "Archived")], value: $place)
-                ChoiceRow(title: "Sort by", values: [(.latest, "Newest message"), (.name, "Name"), (.added, "Date added"), (.messages, "Most messages")], value: $library.order)
-            }
-            HStack {
-                if let picked {
-                    QuietButton(title: picked.count == shown.count ? "Pick none" : "Pick all") { self.picked = picked.count == shown.count ? [] : Set(shown.map(\.id)) }
-                    QuietButton(title: "Done picking") { self.picked = nil }
-                } else {
-                    if shown.count > 1 { QuietButton(title: "Pick several") { picked = [] } }
-                    if case .folder(let folder) = place { folderMenu(folder) }
-                }
-            }
-            if let picked, !picked.isEmpty { bulk(shown.filter { picked.contains($0.id) }) }
-            if shown.isEmpty { Note(place == .archived ? "Nothing is archived. An archived chat is kept, out of the way." : "Nothing here yet. Move a chat here from its menu.") }
-            LazyVStack(spacing: 0) {
-                Seam()
-                ForEach(shown) { entry in
-                    row(entry)
+            // With a few chats there is nothing to sort out, and they come first.
+            if library.entries.count > 4 || !library.folders.isEmpty || library.entries.contains(where: { $0.about.isArchived }) {
+                VStack(spacing: 0) {
                     Seam()
+                    ChoiceRow(title: "Show", values: [(Place.all, "All chats")] + library.folders.map { (.folder($0), $0.name) } + [(.archived, "Archived")], value: $place)
+                    ChoiceRow(title: "Sort by", values: [(.latest, "Newest message"), (.name, "Name"), (.added, "Date added"), (.messages, "Most messages")], value: $library.order)
                 }
             }
+            if picked != nil || shown.count > 1 || isInFolder {
+                HStack {
+                    if picked != nil {
+                        QuietButton(title: chosen.count == shown.count ? "Pick none" : "Pick all") { picked = chosen.count == shown.count ? [] : Set(shown.map(\.id)) }
+                        QuietButton(title: "Done picking") { picked = nil }
+                    } else {
+                        if shown.count > 1 { QuietButton(title: "Pick several") { picked = [] } }
+                        if case .folder(let folder) = place { folderMenu(folder) }
+                    }
+                }
+            }
+            if picked != nil, textSize.isAccessibilitySize { bulk }
+            if shown.isEmpty { Note(place == .archived ? "Nothing is archived. An archived chat is kept, out of the way." : place == .all ? "Every chat is archived. Choose Archived above to see them." : "Nothing here yet. Move a chat here from its menu.") }
+        }
+    }
+
+    private var isInFolder: Bool { if case .folder = place { true } else { false } }
+
+    @ViewBuilder private var chats: some View {
+        ForEach(shown) { entry in
+            row(entry)
+                .modifier(ListLine(inset: inset, hasSeam: true))
+                .swipeActions(edge: .leading) {
+                    if picked == nil {
+                        Button(entry.about.isPinned ? "Unpin" : "Pin") { library.edit(entry.id) { $0.isPinned.toggle() } }.tint(Theme.swipe)
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if picked == nil {
+                        // Without the destructive role, which takes the row away before the reader has answered.
+                        Button("Delete") { asksToDelete = [entry] }.tint(Theme.swipeDelete)
+                        Button(entry.about.isArchived ? "Unarchive" : "Archive") { library.edit(entry.id) { $0.isArchived.toggle() } }.tint(Theme.swipeQuiet)
+                    }
+                }
         }
     }
 
@@ -204,13 +279,17 @@ struct ChatList: View {
         if picked?.remove(entry.id) == nil { picked?.insert(entry.id) }
     }
 
-    private func open(_ entry: ChatLibrary.Entry, then page: Pages.Page? = nil) {
+    /// Opens a chat, and then a page of it if there is one to go to.
+    private func open(_ entry: ChatLibrary.Entry, then act: (() -> Void)? = nil) {
         guard engine.canSwitch || (entry.id == engine.id && engine.isSaved) else {
             return say(engine.canLeave ? "Pause the chat that is being read first." : "Wait for the file that is being made, or cancel it.")
         }
         guard engine.open(entry.id) else { return say("\(entry.title) can't be read just now. Try again with the \(deviceName) unlocked.") }
         said = nil
-        pages.page = page
+        // The place in the chat that was beside the list is no place in this one.
+        if case .messages = pages.side { pages.side = .messages(nil, UUID()) }
+        pages.page = nil
+        act?()
     }
 
     private func say(_ text: String) {
@@ -222,7 +301,7 @@ struct ChatList: View {
 
     @ViewBuilder private func actions(_ entry: ChatLibrary.Entry) -> some View {
         Button("Open") { open(entry) }
-        Button("Read and search it") { open(entry, then: .reader(nil)) }
+        Button("Read and search it") { open(entry) { pages.read() } }
         if entry.summary.isFinished {
             Button("Read newer messages") {
                 open(entry)
@@ -230,6 +309,7 @@ struct ChatList: View {
             }
         }
         Button(entry.about.isPinned ? "Unpin" : "Pin") { library.edit(entry.id) { $0.isPinned.toggle() } }
+        if entry.summary.isFinished { Button("Pick it, to export several") { picked = [entry.id] } }
         Button("Name and note") { about = entry }
         folders([entry])
         Button(entry.about.isArchived ? "Take out of the archive" : "Archive") { library.edit(entry.id) { $0.isArchived.toggle() } }
@@ -257,18 +337,30 @@ struct ChatList: View {
         }
     }
 
-    private func bulk(_ entries: [ChatLibrary.Entry]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("\(entries.count.formatted()) picked").font(.subheadline.weight(.semibold))
-            Menu {
-                folders(entries)
-                Button(place == .archived ? "Take out of the archive" : "Archive") {
+    /// What can be done with the picked ones, at the foot where the hand already is.
+    private var bulk: some View {
+        let entries = chosen
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(entries.isEmpty ? "Tap the chats you want" : "\(entries.count.formatted()) picked").font(.subheadline.weight(.semibold)).accessibilityIdentifier("picked")
+            PrimaryButton(title: entries.count > 1 ? "Export \(entries.count.formatted()) chats" : "Export") {
+                pages.page = .several(.init(chats: entries.map(\.id), paper: engine.options.paper))
+                picked = nil
+            }
+            .disabled(entries.isEmpty || engine.maker.isBusy)
+            .accessibilityIdentifier("export-picked")
+            HStack {
+                QuietButton(title: place == .archived ? "Unarchive" : "Archive") {
                     for entry in entries { library.edit(entry.id) { $0.isArchived = place != .archived } }
                     picked = nil
                 }
-                Button("Pin") { for entry in entries { library.edit(entry.id) { $0.isPinned = true } }; picked = nil }
-                Button("Delete", role: .destructive) { asksToDelete = entries }
-            } label: { MenuLabel(text: "What to do with them") }
+                Menu {
+                    folders(entries)
+                    Button("Pin") { for entry in entries { library.edit(entry.id) { $0.isPinned = true } }; picked = nil }
+                    Button("Delete", role: .destructive) { asksToDelete = entries }
+                } label: { MenuLabel(text: "More") }
+                .accessibilityIdentifier("more-picked")
+            }
+            .disabled(entries.isEmpty)
         }
     }
 
@@ -278,11 +370,10 @@ struct ChatList: View {
     }
 
     private func delete(_ entries: [ChatLibrary.Entry]) {
-        for entry in entries {
-            // The one being read, or that a file is being made of, stays.
-            if entry.id == engine.id, !engine.canSwitch { say("\(entry.title) is in use, and was kept."); continue }
-            engine.delete(entry.id)
-        }
+        // The one being read, or that a file is being made of, stays.
+        let kept = engine.canSwitch ? nil : entries.first { $0.id == engine.id }
+        engine.delete(entries.map(\.id).filter { $0 != kept?.id })
+        if let kept { say("\(kept.title) is in use, and was kept.") }
         picked = nil
     }
 
@@ -292,18 +383,20 @@ struct ChatList: View {
         if let results {
             let names = Dictionary(library.entries.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
             let named = library.entries.filter { !query.text.isEmpty && !SearchIndex.ranges(of: query.text, in: "\($0.title) \($0.summary.chat) \($0.about.note)").isEmpty }
-            ForEach(named) { entry in row(entry); Seam() }
-            Text(results.total == 0 ? "No messages found" : results.total == 1 ? "1 message" : "\(results.total.formatted()) messages")
-                .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("search-count")
-            if library.isIndexing { Note("Still going through your chats. More may turn up.") }
-            LazyVStack(spacing: 0) {
-                Seam()
-                ForEach(results.hits) { hit in
-                    HitRow(message: hit.message, side: hit.side, chat: names[hit.chat], looked: query.text) {
-                        if let entry = library[hit.chat] { open(entry, then: .reader(.init(id: Marks.key(hit.message), time: hit.message.time))) }
-                    }
-                    Seam()
+            ForEach(named) { row($0).modifier(ListLine(inset: inset, hasSeam: true)) }
+            block {
+                Text(results.total == 0 ? "No messages found" : results.total == 1 ? "1 message" : "\(results.total.formatted()) messages")
+                    .font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader).accessibilityIdentifier("search-count")
+                if library.isIndexing { Note("Still going through your chats. More may turn up.") }
+                if results.total > 0 { ExcerptButton(title: results.total == 1 ? "Put it in a file" : "Put these in a file") { await export(query) } }
+            }
+            .padding(.vertical, 14)
+            .modifier(ListLine(inset: inset, hasSeam: true))
+            ForEach(results.hits) { hit in
+                HitRow(message: hit.message, side: hit.side, chat: names[hit.chat], looked: query.text) {
+                    if let entry = library[hit.chat] { open(entry) { pages.read(.init(id: Marks.key(hit.message), time: hit.message.time)) } }
                 }
+                .modifier(ListLine(inset: inset, hasSeam: true))
             }
             if let next = results.next {
                 QuietButton(title: "Show more") {
@@ -312,8 +405,46 @@ struct ChatList: View {
                         if asked == query, self.results?.next == next { self.results?.hits += more.hits; self.results?.next = more.next }
                     }
                 }
+                .padding(.vertical, 14)
+                .modifier(ListLine(inset: inset))
             }
-        } else { ProgressView().tint(Theme.signal).accessibilityLabel("Searching") }
+        } else {
+            ProgressView().tint(Theme.signal).accessibilityLabel("Searching").padding(.vertical, 14).modifier(ListLine(inset: inset))
+        }
+    }
+
+    /// All that was found and not only what is listed yet: as an excerpt of the one chat it is in,
+    /// or of each of several.
+    private func export(_ query: SearchIndex.Query) async {
+        let hits = await library.everything(query)
+        guard self.query == query, !hits.isEmpty else { return }
+        let found = Dictionary(grouping: hits, by: \.chat).mapValues { Excerpt(search: query, hits: $0) }
+        let entries = library.list(archived: false) + library.list(archived: true), chats = entries.map(\.id).filter { found[$0] != nil }
+        if chats.count == 1, let entry = library[chats[0]], entry.summary.isFinished {
+            open(entry) { pages.page = .export(found[entry.id]) }
+        } else {
+            pages.page = .several(.init(chats: chats, paper: engine.options.paper, excerpts: found))
+        }
+    }
+}
+
+extension ChatList where Head == EmptyView, Tail == EmptyView {
+    init(style: Style, top: CGFloat = 14) { self.init(style: style, top: top, head: { EmptyView() }, tail: { EmptyView() }) }
+}
+
+/// One line of the list, in the same column as every other page and without the system's own lines.
+private struct ListLine: ViewModifier {
+    let inset: CGFloat
+    var hasSeam = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) { if hasSeam { Seam() } }
+            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Theme.ground)
     }
 }
 

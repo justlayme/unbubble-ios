@@ -197,6 +197,7 @@ struct FileBar: View {
                 Text("Save it to Files to keep it: \(ready.url.lastPathComponent)")
                     .font(.footnote).foregroundStyle(Theme.soft)
                     .fixedSize(horizontal: false, vertical: true)
+                if let several = ready.several { LeftOutChats(several: several) }
                 if ready.bytes > ExportFile.mostForEmail {
                     Text("At \(StorageUse.words(ready.bytes)), it is too big for many mail services.")
                         .font(.footnote).fixedSize(horizontal: false, vertical: true)

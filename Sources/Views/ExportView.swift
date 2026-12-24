@@ -7,6 +7,8 @@ struct ExportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(Pages.self) private var pages
+    /// Set for a file of some messages only.
+    @State var excerpt: Excerpt?
     @State private var copied: String?
     @State private var open: Set<Part> = []
 
@@ -14,7 +16,7 @@ struct ExportView: View {
 
     private var options: ExportOptions {
         var options = engine.options
-        options.days = engine.chosenDays
+        (options.days, options.excerpt) = (engine.chosenDays, excerpt)
         return options
     }
 
@@ -114,6 +116,7 @@ struct ExportView: View {
     @ViewBuilder private var choices: some View {
         @Bindable var engine = engine
         VStack(alignment: .leading, spacing: 18) {
+            if let excerpt { card(excerpt) }
             presets
             VStack(alignment: .leading, spacing: 0) {
                 Seam()
@@ -156,6 +159,20 @@ struct ExportView: View {
             if engine.options.preset == nil { Note("Your own choices. They are kept for the next file.") }
         }
         .animation(.easeOut(duration: 0.15), value: open)
+    }
+
+    /// What is picked, how much comes with it, and the way back to the whole chat.
+    private func card(_ excerpt: Excerpt) -> some View {
+        OfferCard {
+            SmallLabel(text: "Excerpt", color: Theme.signal).accessibilityAddTraits(.isHeader)
+            Text("Only \(excerpt.messages.count.formatted()) \(excerpt.what(excerpt.messages.count))").font(.headline).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            Note("The first page says that this is an excerpt, and how many messages the whole chat has. Each message keeps its number in the whole chat.")
+            ChoiceRow(title: "Messages around each", values: Excerpt.aroundChoices.map { ($0, $0 == 0 ? "None" : "\($0) before and after") }, value: Binding(get: { excerpt.around }, set: { self.excerpt?.around = $0 }))
+            if engine.someDates { Note("Of these, only the ones from the dates you chose are in it.") }
+            QuietButton(title: "Use the whole chat instead") { self.excerpt = nil }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("excerpt")
     }
 
     private var presets: some View {

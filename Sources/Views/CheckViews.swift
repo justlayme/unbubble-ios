@@ -48,19 +48,20 @@ struct PackageResult: View {
     @Environment(\.requestReview) private var requestReview
 
     var body: some View {
-        SheetPage(title: file.isPackage ? "Evidence package" : "PDF with a list") {
+        SheetPage(title: file.isPackage ? "Evidence package" : file.several != nil ? "Several chats" : "PDF with a list") {
             VStack(alignment: .leading, spacing: 8) {
                 SmallLabel(text: "Ready", color: Theme.signal)
                 Text(file.isPackage ? "Your evidence package is ready" : "Your zip is ready").pageHeading().accessibilityIdentifier("package-ready")
                 Note(file.url.lastPathComponent)
             }
-            Figures(items: [("Messages", (file.exhibit?.messages ?? 0).formatted()), ("PDF pages", (file.pages ?? 0).formatted()), ("Size", StorageUse.words(file.bytes))])
+            Figures(items: [("Messages", (file.several?.messages ?? file.exhibit?.messages ?? 0).formatted()), ("PDF pages", (file.pages ?? 0).formatted()), ("Size", StorageUse.words(file.bytes))])
             photos
+            if let several = file.several { LeftOutChats(several: several) }
             if let sum = file.manifest {
                 OfferCard {
                     SmallLabel(text: "Write this number down", color: Theme.signal).accessibilityAddTraits(.isHeader)
                     SumText(sum: sum)
-                    Note("It is the SHA-256 of \(file.list ?? "the list") inside the \(what). Keep it apart from the \(what), on paper or in an email to yourself. It stays on the finished screen too.")
+                    Note("It is the SHA-256 of \(file.list ?? "the list") inside the \(what). Keep it apart from the \(what), on paper or in an email to yourself. \(file.several == nil ? "It stays on the finished screen too." : "")")
                     CopyButton(title: "Copy the number", text: sum)
                 }
             }
@@ -77,7 +78,7 @@ struct PackageResult: View {
                 SmallLabel(text: "What the number is for").accessibilityAddTraits(.isHeader)
                 Note("If one letter in one file of the \(what) changes, the check says which file. If the list itself is changed too, its number is no longer the one you wrote down.")
                 Note("It shows that the files are as they were when the \(what) was made. It does not prove what was on a phone, or who made it. Every court has its own rules: ask a lawyer what yours wants.")
-                Note("To check it, open the \(what) with Unbubble on any iPhone or iPad and tap Check an export. \(file.isPackage ? "The file called Read me first says how to check it on a computer without Unbubble." : "On a Mac, shasum -a 256 -c Manifest.txt does the same in Terminal, in the unzipped folder.")")
+                Note("To check it, open the \(what) with Unbubble on any iPhone or iPad and tap Check an export. \(file.isPackage || file.several != nil ? "The file called Read me first says how to check it on a computer without Unbubble." : "On a Mac, shasum -a 256 -c Manifest.txt does the same in Terminal, in the unzipped folder.")")
             }
         }
         .sheet(item: $shares) { ShareSheet(url: $0.url, completed: done) }
@@ -107,6 +108,23 @@ struct PackageResult: View {
 }
 
 /// Opens the check, from the first screen and from a finished export.
+/// The chats that were asked for and are not in the zip, each with why.
+struct LeftOutChats: View {
+    let several: ExportFile.Several
+
+    var body: some View {
+        if !several.left.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(several.left.count == 1 ? "1 chat is not in it." : "\(several.left.count.formatted()) chats are not in it.").font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+                ForEach(several.left.prefix(5), id: \.self) { Text($0).font(.footnote) }
+                if several.left.count > 5 { Text("The index in the zip lists them all.").font(.footnote).foregroundStyle(Theme.soft) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 struct CheckButton: View {
     @Environment(Pages.self) private var pages
 

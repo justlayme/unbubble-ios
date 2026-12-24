@@ -131,12 +131,12 @@ struct GalleryView: View {
             dismiss()
             show(index)
         } else if let messages = reader.record?.messages, messages.indices.contains(index) {
-            let page = Pages.Page.reader(ChatReader.refs(messages, in: index..<(index + 1)).first), wait = opened == nil ? 0 : 600
+            let place = ChatReader.refs(messages, in: index..<(index + 1)).first, wait = opened == nil ? 0 : 600
             opened = nil
             // A page that is on its way out would take the next one with it.
             Task {
                 try? await Task.sleep(for: .milliseconds(wait))
-                pages.page = page
+                pages.read(place)
             }
         }
     }

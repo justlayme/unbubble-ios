@@ -59,6 +59,8 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Opens Unbubble when you have turned its lock on. The lock is off until you do.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves a photo or a statistics picture you chose to share in your photo library. Unbubble can't see your photos.</string>
 	<key>UILaunchScreen</key>
