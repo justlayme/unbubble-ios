@@ -65,7 +65,8 @@ else
   git rev-parse HEAD > "$OUT/commit"
   [[ "$MODE" == --dry-run ]] && exit 0
   xcrun altool --upload-app -f "$IPA" -t ios "${KEY[@]}" > "$OUT/upload.log" 2>&1 || { tail -5 "$OUT/upload.log"; fail "upload (see $OUT/upload.log)"; }
-  grep -qE "ERROR|UPLOAD FAILED" "$OUT/upload.log" && { tail -5 "$OUT/upload.log"; fail "upload (see $OUT/upload.log)"; }
+  # By altool's own verdict: it logs an ERROR about a resume file even when the upload succeeds.
+  { grep -q "UPLOAD SUCCEEDED" "$OUT/upload.log" && ! grep -q "UPLOAD FAILED" "$OUT/upload.log"; } || { tail -5 "$OUT/upload.log"; fail "upload (see $OUT/upload.log)"; }
   echo "  uploaded"
 fi
 release "${MODE#--}" || fail "App Store Connect"
