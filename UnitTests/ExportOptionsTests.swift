@@ -20,7 +20,7 @@ final class ExportOptionsTests: XCTestCase {
     }
 
     func testNothingChosenIsTodaysFile() {
-        let options = ExportOptions.remembered(folder: folder, defaults: defaults)
+        let options = ExportOptions.remembered(folder: folder, defaults: defaults, region: .unitedStates)
         XCTAssertEqual(options, ExportOptions())
         XCTAssertEqual(options.paper.size, CGSize(width: 612, height: 792))
         XCTAssertEqual(options.textSize.scale, 1)
